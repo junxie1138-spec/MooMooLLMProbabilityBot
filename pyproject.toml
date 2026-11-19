@@ -1,7 +1,7 @@
 [project]
 name = "moomoo-bot"
 version = "0.1.0"
-description = "LLM paper trading bot for US equities via the MooMoo OpenAPI MCP connector (paper only)"
+description = "Paper-only US equity probability trading system with LLM forecasts, deterministic risk sizing, and managed MooMoo brackets"
 requires-python = ">=3.12"
 dependencies = [
     "moomoo-api>=9.1",

@@ -1,11 +1,11 @@
-# MooMoo paper trading bot — plain config.
-# Editable at any time; changes take effect on the next decision cycle.
+# MooMoo probability paper trading system — plain config.
+# Per-call settings hot-reload; engine and construction-time settings require restart.
 # Every decision snapshots the effective config (hash + values).
 # Secrets live in config/secrets.yaml — NEVER in this file, never in agent context.
 
-# Probability-assignment order engine (PRD v2 §14). Config only in S1 — the
-# probability path is inert until S8 wires it. engine=probability requires
-# probability.enabled=true; engine=leaderboard requires false (one entry mode).
+# Both entry engines are implemented; the shipped default remains leaderboard.
+# engine=probability requires probability.enabled=true; leaderboard requires false.
+# Review docs/runbook.md before cutover: managed brackets have no broker-side stop.
 strategy:
   engine: leaderboard                 # leaderboard | probability (v2 migration); hot reload rejects a change — restart to switch
 
@@ -30,7 +30,7 @@ probability:
 
   bracket:
     mode: atr                         # atr only in v2 first release
-    horizon_bars: 4                   # evaluate 2 and 4 in S19 before freeze
+    horizon_bars: 4                   # provisional: horizon-findings-v2.md has no measured windows
     atr_sessions: 10                  # S3: multi-session regular-session ATR window
     sl_atr: 1.5
     reward_risk: 1.5
@@ -111,7 +111,7 @@ probability:
     exclude_regimes: []               # S3: e.g. [open, close] once auction regimes are excluded
 
   execution:
-    protection_mode: managed          # managed first; native only after capability gate
+    protection_mode: managed          # native protection is not implemented; no broker-side stop
     entry_mode: marketable_limit
     max_entry_slip_bp: 10
     managed_exit_interval_seconds: 1
@@ -134,8 +134,8 @@ probability:
 
 orchestrator:
   research_cycle:
-    # S8: probability mode defaults this off (research_decision/critic disabled);
-    # the flag stays explicit here so re-enabling is a config flip in either mode.
+    # Explicit true preserves the legacy cycle; set false at probability cutover.
+    # Advisory cycles cannot authorize probability-mode buys.
     enabled: true
 
 market:

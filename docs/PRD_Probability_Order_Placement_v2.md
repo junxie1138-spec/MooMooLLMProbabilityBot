@@ -1,11 +1,23 @@
 # Implementation PRD v2 — Probability-Assignment Order Engine
 
-**Status:** implementation proposal  
+**Status:** v2 design baseline; implementation and operational acceptance are tracked separately
+
 **Version:** 2.0  
 **Date:** 2026-11-19  
 **Supersedes:** `docs/PRD_Probability_Order_Placement.md` v1.0 for the probability-entry migration  
 **Source pattern:** [`zadescoxp/calibrain-harness`](https://github.com/zadescoxp/calibrain-harness)  
 **Primary platform:** US equities in the MooMoo paper account
+
+> **How to read this PRD:** the requirements below remain the intended contract,
+> not a claim that every item is implemented or broker-verified. The probability
+> pipeline is wired into the current code; the checked-in config still selects
+> the legacy engine. See the [implemented pipeline and flowchart](../README.md),
+> [implementation limits](../README.md#current-limitations-versus-the-prd),
+> [story-to-code status](implementation-plan-v2.md#implementation-reading-guide),
+> and [operator runbook](runbook.md). In particular, policy can use a prior model
+> weight before a ready fit, direction is not separately calibrated in the runtime,
+> and managed polling is not an independent crash-protected exit service. The
+> checked-in capability and horizon findings do not establish live acceptance.
 
 ## 1. Executive decision
 

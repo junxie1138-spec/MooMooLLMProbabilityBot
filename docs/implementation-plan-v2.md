@@ -6,6 +6,31 @@
 
 **8 stories · 3 phases.** The PRD's serial S18–S25 phases compress to the irreducible chain *contracts → domain logic → integration*. Everything in phase 2 runs in parallel against the frozen schemas from S1. S25 (native protection) is excluded — it is a capability-gated follow-up, not a dependency for completion.
 
+## Implementation reading guide
+
+The story tasks below describe the design and acceptance targets, not a claim
+that every live gate has passed. The implemented pipeline is documented in the
+[README flowchart](../README.md#pipeline-flowchart); the
+[runbook](runbook.md) covers startup, cutover, recovery, and paper verification.
+
+| Story | Current code / evidence | Acceptance distinction |
+| --- | --- | --- |
+| S1 | `config.py`, `store/schemas.py`, `probability/hashes.py`, bar epochs and leg-aware intents | Both engines are implemented; checked-in settings still select leaderboard |
+| S2 | `scripts/probe_gates_v2.py`, [gate findings](gate-findings-v2.md) | Probe exists; the checked-in 14 live capability results remain pending |
+| S3 | `probability/geometry.py`, `probability/labels.py`, `scripts/measure_horizon.py` | Session-safe fixtures exist; the [horizon report](horizon-findings-v2.md) has no measured windows |
+| S4 | `probability/forecaster.py`, parser and forecast schema, probability-forecaster role | Strict output/evidence checks and bounded dispatch are implemented |
+| S5 | `probability/calibration.py` and runner label/refit path | Runtime fits long-bracket outcomes; direction remains a raw-probability gate |
+| S6 | `probability/candidates.py`, `probability/policy.py`, `validation.py` | Deterministic gates/sizing are wired; readiness and sizing-input limits are documented in the README |
+| S7 | `probability/brackets.py`, `execution.py` | Managed lifecycle/recovery have fake-broker tests; no native stop protection or independent watcher service |
+| S8 | `probability/runner.py`, `runtime.py`, measurement and integration/replay tests | Integration exists; operational cutover and a documented full-session broker soak are separate acceptance steps |
+
+Source paths without a prefix in this table are relative to `src/moomoo_bot/`.
+For concrete differences from the PRD, including prior-weight operation,
+configured costs, watcher latency, and budget accounting, see
+[current implementation limits](../README.md#current-limitations-versus-the-prd)
+and [competition rules](competition-rules.md). Do not treat offline fixtures as
+measured live capabilities or statistical proof of edge.
+
 ---
 
 ## Phase overview
@@ -25,7 +50,7 @@ S1 ─┬─> S3 ──────────────┐
 S2 ─┴─> S7 ──────────────┘
 ```
 
-S2 (capability probe) is independent of all code stories but requires operator OAuth approval of the moomoo connector first (see `docs/gate-findings.md` — consent currently pending). It never blocks S1.
+S2 (capability probe) is independent of all code stories but requires operator credentials and OAuth approval of the moomoo connector first. The checked-in [v2 findings](gate-findings-v2.md) record a pending run; they are not a current authentication check. It never blocks S1.
 
 ### PRD phase mapping
 

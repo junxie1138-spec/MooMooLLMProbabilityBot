@@ -47,12 +47,33 @@ executes. The count is memoized on `(session_day, newest order_transition id)`.
 
 At the cap, new entries are rejected; risk, kill and flatten exits still submit.
 
+### Probability brackets: two separate counters
+
+In probability mode, each broker-accepted bracket leg is an order in the same
+competition ledger. The application also imposes a tighter
+`probability.sizing.max_order_legs_per_session: 40` entry gate, counted from
+trade-linked `order_intent` records. A replacement attempt with a new intent
+consumes this internal budget even if it is not accepted by the broker. A cancel
+alone does not create another leg intent or another broker-accepted order.
+
+Other defaults are one entry per bar, ten trade openings per session, and three
+open brackets. These limits stop **new entries**, not required exit legs. A
+restart reconstructs the counters from stored records rather than resetting them.
+
+The [v2 capability findings](gate-findings-v2.md) call for conservative counting
+of cancels/replacements until the competition semantics are measured. The
+current accepted-order and leg-intent counters are **not** a verified
+cancel-inclusive broker-budget implementation. Gate 13 remains pending in the
+checked-in report; do not describe that fallback requirement as measured or fully
+implemented behavior.
+
 ## 100 maximum positions
 
 Counts distinct held tickers **plus tickers with a non-terminal buy order resting
 at the broker** — a pending buy will open a position, so it counts before it
-fills. Adding to an existing holding opens no new position and is always allowed
-(subject to the other caps).
+fills. Adding to an existing holding does not consume another competition
+position slot, but strategy gates can still reject it: probability mode permits
+one live bracket per ticker and blocks legacy holdings until flat.
 
 ## ≤ 40% single-stock exposure
 
@@ -134,8 +155,14 @@ already make a restart unable to clear the daily budget.
    submission, because equity, holdings and the daily count all move between
    validation and here. A breach abandons the decision (`competition_order_cap`,
    `competition_position_cap`, `competition_single_stock`). Exits skip this entirely.
-3. `RiskEngine.monitor_portfolio` — drift above the ceiling raises a concentration
-   risk that reduces the holding.
+3. `ProbabilityRunner` — evaluates competition and probability entry caps, sizes
+   within headroom, and calls `ProposalValidator` before opening a bracket.
+   `BracketManager` also checks the session window, duplicate/open-bracket caps,
+   and leg-intent budget before submitting a new entry. Managed legs use
+   `ExecutionEngine.submit_leg`, not the legacy `_submit` queue path above;
+   do not assume `_submit`'s competition re-check is repeated for every leg.
+4. `RiskEngine.monitor_portfolio` — drift above the ceiling raises a concentration
+   risk that reduces the holding; probability-mode exits preempt bracket legs.
 
 ## Tests
 

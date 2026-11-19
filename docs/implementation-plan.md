@@ -1,5 +1,12 @@
 # Implementation Plan — LLM Paper Trading Bot (US Equities · MooMoo)
 
+> **Historical foundation plan.** This is not a current setup guide or completion
+> report. The [v2 plan](implementation-plan-v2.md) supersedes the entry decision,
+> sizing, and bracket work while retaining the data, risk, store, and measurement
+> foundation. The current transport uses the MooMoo MCP proxy, not local OpenD;
+> the project is no longer greenfield. Use the [README](../README.md) and
+> [runbook](runbook.md) for the implemented program and operating procedure.
+
 **Source PRD:** `Project_PRD_MooMoo.md` (v1.1)
 **Codebase:** greenfield — new app directory under `MilkTheCow/` (e.g. `moomoo-bot/`)
 **Stack:** Python 3.12 · asyncio single process · SQLite evidence store · `moomoo-api` SDK + OpenD gateway · Qoder Cloud Agents · Telegram
