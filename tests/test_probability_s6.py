@@ -582,10 +582,53 @@ def test_build_proposal_carries_forecast_ev_and_hashes():
 # -- candidates + caps ---------------------------------------------------------
 
 def row(ticker, basket, rank, percentile=90.0, *, eligible=True, blocked=False,
-        persistence=2):
+        persistence=2, **fields):
     return SimpleNamespace(ticker=ticker, basket=basket, rank=rank,
                            percentile=percentile, eligible=eligible,
-                           blocked=blocked, persistence=persistence)
+                           blocked=blocked, persistence=persistence, **fields)
+
+
+def test_overlay_reserves_one_slot_per_active_basket():
+    cfg = config_with(probability__candidates__allocation_mode="overlay",
+                      probability__candidates__max_forecasts_per_bar=3,
+                      probability__candidates__basket_priority=[
+                          "broad_etf", "low_vol", "high_vol"])
+    rows = [row(f"ETF{i}", "broad_etf", i) for i in range(1, 6)]
+    rows += [row("TSLA", "low_vol", 1), row("NVDA", "high_vol", 1)]
+    chosen = select_candidates(rows, cfg, held_tickers={"NVDA"})
+    assert [r.ticker for r in chosen] == ["ETF1", "TSLA", "NVDA"]
+
+
+def test_overlay_caps_a_basket_at_its_share():
+    cfg = config_with(probability__candidates__allocation_mode="overlay",
+                      probability__candidates__max_forecasts_per_bar=5,
+                      probability__candidates__basket_priority=["broad_etf", "low_vol"])
+    rows = [row(f"ETF{i}", "broad_etf", i) for i in range(1, 6)]
+    rows += [row("TSLA", "low_vol", 1)]
+    chosen = select_candidates(rows, cfg)
+    assert sum(r.basket == "broad_etf" for r in chosen) == 3  # ceil(5 / 2)
+    assert "TSLA" in {r.ticker for r in chosen}
+
+
+def test_overlay_skips_correlated_rows_by_cluster_then_sector():
+    cfg = config_with(probability__candidates__allocation_mode="overlay",
+                      probability__candidates__max_forecasts_per_bar=3,
+                      probability__candidates__basket_priority=["high_vol"])
+    rows = [row("NVDA", "high_vol", 1, cluster="semis_ai", sector="semiconductors"),
+            row("AMD", "high_vol", 2, cluster="semis_ai", sector="semiconductors"),
+            row("MU", "high_vol", 3, sector="semiconductors"),
+            row("PLTR", "high_vol", 4, sector="technology")]
+    assert [r.ticker for r in select_candidates(rows, cfg)] == ["NVDA", "PLTR"]
+
+
+def test_overlay_readiness_can_outrank_a_better_rank():
+    cfg = config_with(probability__candidates__allocation_mode="overlay",
+                      probability__candidates__max_forecasts_per_bar=1,
+                      probability__candidates__basket_priority=["broad_etf"])
+    rows = [row("SPY", "broad_etf", 1), row("QQQ", "broad_etf", 2)]
+    ready = {"QQQ": {"independent_windows": 60, "distinct_days": 20}}
+    assert [r.ticker for r in
+            select_candidates(rows, cfg, readiness=ready)] == ["QQQ"]
 
 
 def test_candidate_selection_reports_coverage_source_and_deferred():

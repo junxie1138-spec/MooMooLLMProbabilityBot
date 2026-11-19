@@ -307,8 +307,23 @@ def test_watcher_degrades_under_quote_limit_and_surfaces_crash_exposure():
     state = env.manager.state()
     assert state["crash_exposure"] is True
     assert "crash" in state["warning"].lower()
-    assert state["quote_interval_seconds"] == pytest.approx(2.0)
+    # one batched quote + one batched position read per tick, minus the
+    # portfolio refresh's four calls per 15s full tick
+    assert state["quote_interval_seconds"] == pytest.approx(2.73)
     assert PROTECTION_WARNING == state["warning"] or state["warning"]
+
+
+def test_watcher_quote_cost_does_not_grow_with_open_brackets():
+    env = make_env(config=base_config(broker__rate_limits__quote_calls_per_30s=60))
+    for ticker in ("AMD", "TSLA"):
+        env.fake.set_price(ticker, 100.0)
+    for ticker in ("NVDA", "AMD", "TSLA"):
+        assert env.manager.open_trade(forecast_id=f"f-{ticker}", ticker=ticker,
+                                      quantity=1, geometry=GEOM,
+                                      planned_entry_price=100.0)["outcome"] == "filled"
+    assert env.manager.state()["open_trades"] == 3
+    # 60/30 s = 2.0/s; 2 batched reads per poll fit in 30/15 s of refresh headroom
+    assert env.manager.state()["quote_interval_seconds"] == pytest.approx(1.15)
 
 
 def test_quote_failure_never_submits_an_exit():

@@ -329,6 +329,31 @@ scenarios:
       audits: {candidate_cap: true, max_entries_per_bar: true, max_entries_per_session: true}
 
   - <<: *probability_runtime
+    id: probability_basket_coverage
+    description: overlay allocation spends slots on every active basket instead of one full basket
+    config:
+      <<: *probability_fixture_config
+      probability.candidates.allocation_mode: overlay
+    bars:
+      <<: *probability_fixture_bars
+      tickers:
+        SPY: {start: 500, step: 0.1, wiggle: 0.001, seed: 3}
+        QQQ: {start: 400, step: 0.08, wiggle: 0.001, seed: 4}
+        IWM: {start: 220, step: 0.04, wiggle: 0.001, seed: 5}
+        DIA: {start: 450, step: 0.06, wiggle: 0.001, seed: 6}
+        VTI: {start: 280, step: 0.05, wiggle: 0.001, seed: 7}
+        TSLA: {start: 240, step: 0.05, wiggle: 0.001, seed: 8}
+        NVDA: {start: 100, step: 0.05, wiggle: 0.001, seed: 1}
+    news:
+      - {at: "2026-11-16T09:45:00-05:00", tickers: [SPY, QQQ, IWM, DIA, VTI, TSLA, NVDA], sentiment: bullish}
+    expect:
+      probability.forecasts>=: 30
+      probability.forecasts_by_ticker.TSLA>=: 10
+      probability.forecasts_by_ticker.NVDA>=: 10
+      probability.trades_by_state.closed: 1
+      audits: {candidate_cap: true, all_brackets_closed: true, labels_complete: true}
+
+  - <<: *probability_runtime
     id: probability_half_day
     description: a half-day uses the 13:00 close and blocks the final horizon window
     start_at: "2026-11-27T10:00:00-05:00"

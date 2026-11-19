@@ -29,7 +29,7 @@ from ..store.store import EvidenceStore
 from ..validation import ProposalValidator
 from .brackets import BracketManager
 from .calibration import FitScope, calibrate, drift_report, refit_due, store_fit
-from .candidates import select_with_coverage
+from .candidates import allocation_fingerprint, select_with_coverage
 from .forecaster import (
     ForecastError,
     ForecastRequest,
@@ -97,6 +97,22 @@ class ProbabilityRunner:
     def _forecaster_version(self) -> str:
         return str(self._cfg().get("probability.forecaster.prompt_version", "v1"))
 
+    def _readiness(self, rows: list[Any]) -> dict[str, dict[str, Any]]:
+        """Last persisted base-rate coverage per ticker, used by overlay ranking."""
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            ticker = getattr(row, "ticker", "")
+            if ticker and ticker not in out:
+                rec = self._store.latest("base_rate_snapshot", ticker)
+                out[ticker] = dict(rec.payload) if rec is not None else {}
+        return out
+
+    def _drawdown(self, equity: float) -> float:
+        """Drawdown from the same persisted peak the kill switch reads."""
+        peak = self._store.latest("feature_snapshot", subject="equity_peak")
+        value = float(peak.payload.get("equity") or 0.0) if peak is not None else 0.0
+        return max(0.0, (value - equity) / value) if value > 0 else 0.0
+
     def _screen_hash(self) -> str:
         cfg = self._cfg()
         baskets = self._baskets.current()
@@ -110,7 +126,8 @@ class ProbabilityRunner:
             basket_priority=list(cfg.get("probability.candidates.basket_priority", []) or []),
             leaderboard_weights=cfg.get("leaderboard.weights", {}) or {},
             eligibility=cfg.get("leaderboard.eligibility", {}) or {},
-            baskets=baskets.values.get("baskets", {}))
+            baskets=baskets.values.get("baskets", {}),
+            candidate_allocation=allocation_fingerprint(cfg))
 
     def _scope(self, geometry: Geometry, screen: str) -> FitScope:
         return FitScope(question=QUESTION, forecaster_version=self._forecaster_version(),
@@ -178,7 +195,9 @@ class ProbabilityRunner:
         snap = self._portfolio.snapshot()
         held = {p.ticker for p in (snap.positions if snap is not None else [])
                 if p.quantity > 0}
-        selection = select_with_coverage(rows, cfg, held_tickers=held)
+        readiness = self._readiness(rows) if allocation_fingerprint(cfg) else None
+        selection = select_with_coverage(rows, cfg, held_tickers=held,
+                                         readiness=readiness)
         out: dict[str, Any] = {
             "candidates": [row.ticker for row in selection["candidates"]],
             "coverage_warning": selection["coverage_warning"],
@@ -342,6 +361,21 @@ class ProbabilityRunner:
         position = next((p for p in snap.positions if p.ticker == ticker), None)
         cluster = (clusters.get(ticker) or {})
         sector = row.sector or baskets.sector(ticker)
+        theme = row.theme or baskets.theme(ticker)
+        sector_members = tuple(t for t in baskets.tickers()
+                               if sector and baskets.sector(t) == sector)
+        cluster_key = cluster.get("cluster") or row.cluster
+        cluster_members = tuple(cluster.get("cluster_members") or ())
+        if not cluster_key:
+            # cold start: no learned cluster yet, so the sector is the only
+            # correlation proxy — sizing must not assume these names are independent
+            if sector:
+                cluster_key = f"sector:{sector}"
+                cluster_members = sector_members
+            elif theme:
+                cluster_key = f"theme:{theme}"
+                cluster_members = tuple(t for t in baskets.tickers()
+                                        if baskets.theme(t) == theme)
         ctx = SizingContext(
             ticker=ticker, basket=row.basket, equity=equity,
             cash=snap.account.cash, price=quote.price, atr=geometry.atr,
@@ -351,21 +385,34 @@ class ProbabilityRunner:
             current_weight=(position.market_val / equity
                             if position is not None and equity > 0 else 0.0),
             effective_weights=look_through_weights(direct, baskets),
-            cluster=cluster.get("cluster") or row.cluster,
-            cluster_members=tuple(cluster.get("cluster_members") or ()),
-            sector=sector,
-            sector_members=tuple(t for t in baskets.tickers()
-                                 if sector and baskets.sector(t) == sector),
+            cluster=cluster_key, cluster_members=cluster_members,
+            sector=sector, sector_members=sector_members,
             basket_members=tuple(t for t in baskets.tickers()
                                  if primary_basket(t, baskets) == row.basket),
             basket_ceiling=float(cfg.get(f"leaderboard.ceilings.{row.basket}", 0.0)),
             eligibility_reason=row.eligibility_reason, block_reason=row.block_reason)
-        correlated = any(p.ticker != ticker and p.quantity > 0
-                         and (clusters.get(p.ticker) or {}).get("cluster") ==
-                         cluster.get("cluster") and cluster.get("cluster")
+        known = cluster.get("cluster") or row.cluster
+
+        def same_bet(other: str) -> bool:
+            other_cluster = (clusters.get(other) or {}).get("cluster")
+            if known and other_cluster:
+                return known == other_cluster
+            other_sector = sector if other == ticker else baskets.sector(other)
+            if sector and other_sector == sector:
+                return True
+            other_theme = theme if other == ticker else baskets.theme(other)
+            return bool(theme and other_theme == theme)
+
+        correlated = any(p.ticker != ticker and p.quantity > 0 and same_bet(p.ticker)
                          for p in snap.positions)
+        vol_band = cfg.get("leaderboard.conformity_profiles.high_vol.atr_pct", {}) or {}
+        vol_floor = vol_band.get("low")
+        high_volatility = (vol_floor is not None
+                           and geometry.atr_pct / 100.0 >= float(vol_floor))
         sizing = size_entry(config=cfg, ctx=ctx, sl_bp=geometry.sl_bp,
                             confidence=confidence, correlated=bool(correlated),
+                            high_volatility=high_volatility,
+                            drawdown=self._drawdown(equity),
                             competition_room=room)
         if sizing.get("blocked"):
             decision = PolicyDecision(

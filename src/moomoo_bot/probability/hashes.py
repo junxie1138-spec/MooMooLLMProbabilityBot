@@ -49,12 +49,14 @@ def geometry_hash(*, bracket_mode: str, sl_bp: float, tp_bp: float, horizon_bars
 def screen_hash(*, source: str, top_n: int, require_persistence: bool, include_held: bool,
                 basket_priority: list[str], leaderboard_weights: Mapping[str, Any],
                 eligibility: Mapping[str, Any],
-                baskets: Mapping[str, Any]) -> str:
+                baskets: Mapping[str, Any],
+                candidate_allocation: Mapping[str, Any] | None = None) -> str:
     """§4.4 screen-conditioned calibration scope. Callers pass the loaded
     baskets mapping (definitions and order are required inputs — a screen
     change must start a new calibration scope). Score weights and thresholds
-    belong in `leaderboard_weights`/`eligibility`."""
-    return _digest("screen", {
+    belong in `leaderboard_weights`/`eligibility`. `candidate_allocation` is
+    present only when the overlay is active, so legacy hashes stay frozen."""
+    payload = {
         "source": source,
         "top_n": top_n,
         "require_persistence": require_persistence,
@@ -63,7 +65,10 @@ def screen_hash(*, source: str, top_n: int, require_persistence: bool, include_h
         "leaderboard_weights": leaderboard_weights,
         "eligibility": eligibility,
         "baskets": baskets,
-    })
+    }
+    if candidate_allocation:
+        payload["candidate_allocation"] = candidate_allocation
+    return _digest("screen", payload)
 
 
 def fit_scope_hash(*, question: str, forecaster_version: str, horizon_bars: int,

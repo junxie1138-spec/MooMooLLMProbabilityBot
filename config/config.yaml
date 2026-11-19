@@ -24,6 +24,9 @@ probability:
     require_persistence: false
     max_forecasts_per_bar: 5          # total across baskets
     basket_priority: [broad_etf, low_vol, high_vol]
+    # legacy: held-first, basket priority. overlay: one guaranteed slot per
+    # basket with candidates, the rest by rank/spread/liquidity/readiness.
+    allocation_mode: legacy
 
   bracket:
     mode: atr                         # atr only in v2 first release
@@ -79,8 +82,8 @@ probability:
   sizing:
     risk_per_trade_pct: 0.35
     confidence_clip: [0.5, 1.5]
-    high_volatility_multiplier: 0.5
-    drawdown_multiplier: 0.5
+    high_volatility_multiplier: 0.5  # fires at the high_vol conformity band floor
+    drawdown_multiplier: 0.5         # reads the equity_peak record the kill switch uses
     drawdown_throttle_pct: 0.01
     correlation_method: positive_same_side_rho
     max_open_brackets: 3
@@ -204,8 +207,9 @@ broker:
   reconnect_backoff_seconds: [1, 2, 5, 10, 30, 60]
   rate_limits:                        # conservative until S1 gate 8 verifies real limits
     order_calls_per_30s: 10
-    quote_calls_per_30s: 30           # ALL market-data reads share this quota (quotes, klines,
-                                      # order books, snapshots); live -11 burst confirmed joint
+    quote_calls_per_30s: 60           # ALL market-data reads share this quota (quotes, klines,
+                                      # order books, snapshots); live -11 burst confirmed joint.
+                                      # 60 = 2.0/s trial; revert to 30 if a sustained run earns -11
     subscribe_max_tickers: 100
 
 state:

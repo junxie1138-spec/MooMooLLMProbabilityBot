@@ -664,6 +664,17 @@ class TestProbabilityRuntime:
         for record in trace["records"]["forecast"]:
             assert record["payload"]["rank"] == 1
 
+    def test_overlay_reaches_every_active_basket(self, probability_runs):
+        _, summary, trace = probability_runs("basket_coverage")
+        broad = {"SPY", "QQQ", "IWM", "DIA", "VTI"}
+        groups = [s["bar_close"]["probability"]["candidates"] for s in trace["steps"]
+                  if s.get("bar_close", {}).get("probability")]
+        assert groups
+        assert all({"TSLA", "NVDA"} <= set(group) for group in groups)
+        assert all(len(set(group) & broad) <= 2 for group in groups)
+        counts = summary["probability"]["forecasts_by_ticker"]
+        assert counts.get("TSLA", 0) >= 10 and counts.get("NVDA", 0) >= 10
+
     @pytest.mark.parametrize("mutation,audit", [
         ("intent", "write_ahead_intents"), ("link", "single_probability_entry_path"),
         ("sell", "sells_capped_to_broker"), ("legacy", "no_legacy_entry_calls")])

@@ -95,7 +95,7 @@ reachability returns; outside-session exits queue as MOO.
 | 5 latency | `state_stale_seconds: 60` blocks entries on stale snapshots | `config.yaml` state block |
 | 6 extended hours | `allow_extended_hours: false`; outside-session exits queue MOO | `config.yaml:12`, `execution.submit_moo_exits` |
 | 7 cancel | Expiry + partial-fill policy use cancel; DAY TIF | `execution.poll_orders` |
-| 8 rate limits | Measured live 2026-11-18: one shared market-data quota (30/30s) covers quotes, klines, order books and snapshots; `-11` ⇒ joint bucket halves + cooldown, bounded read retry, orders never retried | `config.yaml` broker.rate_limits, `rate_limit.py` |
+| 8 rate limits | One shared market-data quota covers quotes, klines, order books and snapshots. Measured 2026-11-18 at 30/30s (live `-11` beyond); raised to a 60/30s trial on 2026-11-19 after a sustained 62-call run at 2.0/s returned 0 errors. Any `-11` ⇒ joint bucket halves + cooldown, bounded read retry, orders never retried; revert to 30/30s if `-11` recurs | `config.yaml` broker.rate_limits, `rate_limit.py` |
 | 9 calendar | Local table authoritative; mismatch logged, conservative closed wins | `calendar.py:159–170` |
 
 Re-audit after the probe passes: a passed gate may relax its fallback (e.g.

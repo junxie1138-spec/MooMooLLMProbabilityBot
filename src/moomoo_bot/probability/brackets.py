@@ -37,6 +37,7 @@ PROTECTION_WARNING = (
     "stops until restart recovery re-arms or flattens them (gate 2 pending; native "
     "protection disabled)")
 LIVE_EXIT_STATES = ("submitted", "accepted", "partially_filled", "unknown")
+_UNCHECKED = object()  # direct callers want a live read; a batched poll passes None
 
 
 class BracketError(Exception):
@@ -128,6 +129,24 @@ class BracketManager:
             return float(self._session.get_quote(ticker).price)
         except BrokerError as exc:
             log.warning("quote failed for %s: %s", ticker, exc)
+            return None
+
+    def _batch_quotes(self, tickers: Iterable[str]) -> dict[str, float] | None:
+        """One quote call for every managed bracket. All market-data reads share
+        one broker quota, so the watcher cost must not scale with trade count."""
+        try:
+            return {quote.ticker: float(quote.price)
+                    for quote in self._session.get_quotes(list(tickers))}
+        except BrokerError as exc:
+            log.warning("quote batch failed: %s", exc)
+            return None
+
+    def _batch_positions(self) -> dict[str, float] | None:
+        try:
+            return {position.ticker: float(position.quantity)
+                    for position in self._session.get_positions()}
+        except BrokerError as exc:
+            log.warning("position query failed: %s", exc)
             return None
 
     def _session_close(self, when: datetime) -> datetime | None:
@@ -289,7 +308,13 @@ class BracketManager:
 
     def effective_quote_interval(self, open_trades: int | None = None) -> float:
         """Degrade the watcher interval to the measured quote-rate capacity
-        (gate 11 pending); the crash-exposure warning stays surfaced."""
+        (gate 11 pending); the crash-exposure warning stays surfaced.
+
+        A watcher tick costs one batched quote call and one batched position
+        call regardless of how many brackets are open. The runtime's full tick
+        spends four market-data calls on the portfolio refresh, so that
+        amortized draw is reserved before the watcher cadence is sized.
+        """
         configured = float(self._config.get(
             "probability.execution.managed_exit_interval_seconds", 1))
         if open_trades is None:
@@ -299,15 +324,19 @@ class BracketManager:
             "broker.rate_limits.quote_calls_per_30s", 30)) / 30.0
         if capacity <= 0:
             return configured
-        needed = max(1, open_trades + 1) / max(configured, 1e-9)
-        if needed <= capacity:
+        refresh = 4.0 / max(1.0, float(self._config.get("runtime.tick_seconds", 15)))
+        available = max(capacity - refresh, capacity / 4)
+        per_tick = 2 if open_trades else 0
+        needed = per_tick / max(configured, 1e-9)
+        if needed <= available:
             return configured
-        interval = round(max(configured, (open_trades + 1) / capacity), 2)
+        interval = round(max(configured, per_tick / available), 2)
         if self._degraded_interval != interval:
             self._degraded_interval = interval
             log.warning(
-                "managed watcher degraded to %.2fs (needs %.2f quotes/s, capacity "
-                "%.2f/s): %s", interval, needed, capacity, PROTECTION_WARNING)
+                "managed watcher degraded to %.2fs (batched quote+position reads "
+                "need %.2f calls/s, %.2f/s available after the portfolio refresh): %s",
+                interval, needed, available, PROTECTION_WARNING)
         return interval
 
     def poll(self) -> dict[str, Any]:
@@ -323,27 +352,49 @@ class BracketManager:
             return {"status": "throttled", "interval_seconds": interval}
         self._last_poll = now
         self._execution.poll_orders()
+        trades = self._open_trades()
+        states = {trade["trade_id"]: self._current_state(trade["trade_id"])
+                  for trade in trades}
+        active = [trade for trade in trades
+                  if states[trade["trade_id"]] in ("opening", "open", "closing",
+                                                   "error", "unknown")]
+        prices = positions = None
+        if active:
+            prices = self._batch_quotes(sorted({t["ticker"] for t in active}))
+            positions = self._batch_positions()
         actions = []
-        for trade in self._open_trades():
+        for trade in active:
             trade_id = trade["trade_id"]
-            state = self._current_state(trade_id)
+            state = states[trade_id]
             if state == "opening":
                 trade = self._apply_entry(trade_id)
                 state = self._current_state(trade_id)
+            ticker = trade["ticker"]
+            # a ticker absent from a successful position read is flat, not unknown
+            position = (positions.get(ticker, 0.0)
+                        if positions is not None else None)
             if state == "open":
-                actions.append(self._manage_open(self._latest(trade_id)))
+                actions.append(self._manage_open(
+                    self._latest(trade_id), position=position,
+                    price=prices.get(ticker) if prices is not None else None))
             elif state == "closing":
-                actions.append(self._advance_close(self._latest(trade_id)))
+                actions.append(self._advance_close(self._latest(trade_id),
+                                                   position=position))
             elif state in ("error", "unknown"):
                 actions.append(self._recover_trade(trade_id))
         if actions and self._execution.on_activity is not None:
             self._execution.on_activity()
         return {"status": "ok", "interval_seconds": interval, "actions": actions}
 
-    def _manage_open(self, trade: dict[str, Any]) -> dict[str, Any]:
+    def _manage_open(self, trade: dict[str, Any],
+                     position: float | None | object = _UNCHECKED,
+                     price: float | None | object = _UNCHECKED) -> dict[str, Any]:
         trade_id = trade["trade_id"]
         ticker = trade["ticker"]
-        position = self._position_qty(ticker)
+        if position is _UNCHECKED:
+            position = self._position_qty(ticker)
+        if price is _UNCHECKED:
+            price = self._quote_price(ticker)
         if position is None:
             self._execution.block_ticker(ticker, "position unavailable while managing")
             return {"trade_id": trade_id, "action": "position_unavailable"}
@@ -362,7 +413,7 @@ class BracketManager:
         if trade.get("force_exit"):
             # kill/flatten whose entry cancel failed: exit the late fill
             return self._submit_exit(trade, "time_exit", str(trade["force_exit"]),
-                                     position)
+                                     position, reference=price)
         now = self._now()
         close_dt = self._session_close(now)
         leg = reason = None
@@ -371,7 +422,6 @@ class BracketManager:
         elif trade.get("deadline") and now >= parse_utc(trade["deadline"]):
             leg, reason = "time_exit", "time stop"
         else:
-            price = self._quote_price(ticker)
             if price is None:
                 return {"trade_id": trade_id, "action": "quote_unavailable"}
             stop, target = trade.get("actual_stop"), trade.get("actual_target")
@@ -381,10 +431,11 @@ class BracketManager:
                 leg, reason = "target", "target level"
         if leg is None:
             return {"trade_id": trade_id, "action": "hold"}
-        return self._submit_exit(trade, leg, reason, position)
+        return self._submit_exit(trade, leg, reason, position, reference=price)
 
     def _submit_exit(self, trade: dict[str, Any], leg: str, reason: str,
-                     position: float | None) -> dict[str, Any]:
+                     position: float | None,
+                     reference: float | None = None) -> dict[str, Any]:
         trade_id = trade["trade_id"]
         ticker = trade["ticker"]
         if not self._calendar.is_regular_session(self._now()):
@@ -421,8 +472,8 @@ class BracketManager:
         if self._current_state(trade_id) == "open":
             self._save(trade_id, exit_reason=reason)
             self._transition(trade_id, "closing", f"{reason} exit submitted ({leg})")
-        reference = (self._quote_price(ticker) or trade.get("entry_price")
-                     or trade.get("planned_target"))
+        reference = (reference or self._quote_price(ticker)
+                     or trade.get("entry_price") or trade.get("planned_target"))
         if not reference:
             self._alert(f"{ticker}: no reference price for {leg} exit")
             return {"trade_id": trade_id, "action": "no_reference"}
@@ -449,10 +500,12 @@ class BracketManager:
                     "outcome": outcome}
         return self._advance_close(self._latest(trade_id))
 
-    def _advance_close(self, trade: dict[str, Any]) -> dict[str, Any]:
+    def _advance_close(self, trade: dict[str, Any],
+                       position: float | None = None) -> dict[str, Any]:
         trade_id = trade["trade_id"]
         ticker = trade["ticker"]
-        position = self._position_qty(ticker)
+        if position is None:
+            position = self._position_qty(ticker)
         live = self._live_exit_legs(trade_id)
         if any(leg["state"] == "unknown" for leg in live):
             self._mark_unknown(trade_id, "live exit leg unknown during close")

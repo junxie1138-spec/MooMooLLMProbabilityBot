@@ -39,6 +39,16 @@ def test_screen_hash_nested_int_and_float_values_are_equivalent():
     assert screen_hash(**ints) == screen_hash(**floats)
 
 
+def test_screen_hash_ignores_absent_allocation_and_tracks_active_overlay():
+    legacy = screen_hash(**SCREEN)
+    assert screen_hash(**SCREEN, candidate_allocation=None) == legacy
+    assert screen_hash(**SCREEN, candidate_allocation={}) == legacy
+    overlay = {"mode": "overlay", "version": "overlay-v1", "weights": {"rank": 0.4}}
+    assert screen_hash(**SCREEN, candidate_allocation=overlay) != legacy
+    assert screen_hash(**SCREEN, candidate_allocation=overlay) != screen_hash(
+        **SCREEN, candidate_allocation={**overlay, "version": "overlay-v2"})
+
+
 def test_bool_does_not_normalize_to_a_number():
     assert screen_hash(**SCREEN) != screen_hash(**{**SCREEN, "include_held": 1})
 

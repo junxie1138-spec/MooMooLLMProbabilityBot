@@ -272,13 +272,29 @@ def _verify_cleanup(transport, probe_orders: list[dict],
         notes.append(f"probe broker id(s) still open after cleanup: {still_open}")
 
 
+def _effective_interval(per_poll: float, refresh: float, configured: float,
+                        configured_interval: float) -> float:
+    """Mirror BracketManager.effective_quote_interval: the batched watcher cost
+    is constant, so the interval no longer grows with open brackets."""
+    available = max(configured - refresh, configured / 4)
+    if per_poll / max(configured_interval, 1e-9) <= available:
+        return configured_interval
+    return round(max(configured_interval, per_poll / available), 2)
+
+
 def _config_quote_metrics(cfg) -> dict:
     max_brackets = int(cfg.get("probability.sizing.max_open_brackets", 3))
-    required = 1 + max_brackets
+    tick = max(1.0, float(cfg.get("runtime.tick_seconds", 15)))
+    refresh = 4.0 / tick  # portfolio refresh: account, positions, quotes, instruments
+    per_poll = 2.0  # one batched quote read + one batched position read
     configured = float(cfg.get("broker.rate_limits.quote_calls_per_30s", 30)) / 30.0
+    interval = float(cfg.get("probability.execution.managed_exit_interval_seconds", 1))
+    required = per_poll + refresh
     return {"measured": False, "max_open_brackets": max_brackets,
-            "required_per_s": float(required), "configured_limiter_per_s": configured,
-            "loop_feasible": configured >= required}
+            "required_per_s": required, "configured_limiter_per_s": configured,
+            "loop_feasible": configured >= required,
+            "effective_interval_s": _effective_interval(per_poll, refresh, configured,
+                                                         interval)}
 
 
 def run_gates(session: BrokerSession, cfg) -> tuple[list[GateResult], list[str], dict]:
@@ -479,7 +495,10 @@ def run_gates(session: BrokerSession, cfg) -> tuple[list[GateResult], list[str],
                     errors += 1
                 latencies.append((time.monotonic() - call_t0) * 1000.0)
             rate = len(latencies) / max(time.monotonic() - t0, 1e-9)
-            required = 1 + max_brackets  # one entry poll + one quote per open bracket
+            tick = max(1.0, float(cfg.get("runtime.tick_seconds", 15)))
+            refresh = 4.0 / tick
+            per_poll = 2.0  # one batched quote + one batched position per watcher poll
+            required = per_poll + refresh
             configured = float(cfg.get("broker.rate_limits.quote_calls_per_30s", 30)) / 30.0
             p50 = _percentile(latencies, 50)
             p95 = _percentile(latencies, 95)
@@ -494,6 +513,9 @@ def run_gates(session: BrokerSession, cfg) -> tuple[list[GateResult], list[str],
                 "broker_rate_per_s": rate,
                 "required_per_s": float(required),
                 "configured_limiter_per_s": configured,
+                "effective_interval_s": _effective_interval(
+                    per_poll, refresh, configured,
+                    float(cfg.get("probability.execution.managed_exit_interval_seconds", 1))),
                 "loop_feasible": bool(depth and errors == 0 and rate >= required
                                       and configured >= required and p95 < 1000.0),
             }
@@ -501,8 +523,8 @@ def run_gates(session: BrokerSession, cfg) -> tuple[list[GateResult], list[str],
                 f"depth={'bid/ask' if depth else 'missing'}; transport quote calls="
                 f"{len(latencies)} errors={errors}; latency p50={p50:.1f}ms "
                 f"p95={p95:.1f}ms max={worst:.1f}ms; broker throughput={rate:.1f}/s "
-                f"(required {required}/s = 1 + max_open_brackets {max_brackets}); "
-                f"configured wrapper limiter={configured:.1f}/s")
+                f"(required {required:.2f}/s = 2 batched reads + 4-call refresh every "
+                f"{tick:.0f}s); configured wrapper limiter={configured:.1f}/s")
         except BrokerError as exc:
             metrics["quote"] = {**_config_quote_metrics(cfg), "error": str(exc)}
             add(11, "fail", f"{exc}")
@@ -579,12 +601,14 @@ ORDER_COUNT_SEMANTICS = (
 
 MANAGED_WATCHER = (
     "Managed mode is the default regardless of gate results (native protection stays "
-    "disabled until S2 findings and a separate approval). A one-second watcher needs about "
-    "1 + probability.sizing.max_open_brackets quote calls per second; compare that with the "
-    "observed transport rate in gate 11 and the configured wrapper limiter "
+    "disabled until S2 findings and a separate approval). The watcher makes one batched "
+    "quote read and one batched position read per poll, so its cost does not grow with "
+    "open brackets. Compare the two-call-per-poll requirement plus the portfolio refresh "
+    "draw with the observed transport rate in gate 11 and the configured wrapper limiter "
     "(broker.rate_limits.quote_calls_per_30s). If the configured limiter is below the "
     "requirement, raise it only after gate 11 measures headroom, or degrade the watcher "
-    "interval and surface the crash-exposure warning."
+    "interval and surface the crash-exposure warning. Never restore per-bracket quote "
+    "reads in the poll loop."
 )
 
 
@@ -596,10 +620,11 @@ def _managed_watcher_section(metrics: dict | None) -> list[str]:
         return [MANAGED_WATCHER]
     feasible = bool(quote.get("loop_feasible"))
     lines = [
-        f"- Required rate for a 1-second loop: **{required:.1f} quotes/s** "
-        f"(1 + probability.sizing.max_open_brackets = 1 + {quote['max_open_brackets']}).",
+        f"- Required rate for a 1-second loop: **{required:.2f} quotes/s** (2 batched "
+        f"watcher reads + 4 portfolio-refresh calls every runtime.tick_seconds); cost is "
+        f"constant for 1..max_open_brackets ({quote['max_open_brackets']}) open trades.",
         f"- Configured wrapper limiter: **{configured:.1f} quotes/s** "
-        f"(broker.rate_limits.quote_calls_per_30s; shipped 30 quotes/30 s = 1.0/s).",
+        f"(broker.rate_limits.quote_calls_per_30s = {round(configured * 30)} calls/30 s).",
     ]
     if quote.get("measured"):
         lines.append(
@@ -612,10 +637,13 @@ def _managed_watcher_section(metrics: dict | None) -> list[str]:
                      "the configured-limiter comparison below still binds.")
     tail = (f"; measured broker throughput {quote['broker_rate_per_s']:.1f}/s"
             if quote.get("measured") else "")
+    interval = quote.get("effective_interval_s")
+    interval_tail = (f"; effective managed interval {interval:.2f}s"
+                     if not feasible and interval else "")
     lines += [
         f"- One-second loop feasible under the shipped config: "
-        f"**{'yes' if feasible else 'no'}** (required {required:.1f}/s vs configured "
-        f"{configured:.1f}/s{tail}).",
+        f"**{'yes' if feasible else 'no'}** (required {required:.2f}/s vs configured "
+        f"{configured:.1f}/s{tail}{interval_tail}).",
     ]
     if quote.get("error"):
         lines.append(f"- Gate 11 measurement failed: {quote['error']}.")

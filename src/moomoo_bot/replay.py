@@ -413,6 +413,7 @@ class BarReplay:
                     gates[name] = gates.get(name, 0) + 1
         trades = self.runtime.brackets.trades()
         return {**section,
+                "forecasts_by_ticker": dict(Counter(r.payload["ticker"] for r in forecasts)),
                 "exit_reasons": dict(Counter(t["exit_reason"] for t in trades if t.get("exit_reason"))),
                 "unlabelable_reasons": dict(Counter(r.payload["reason"] for r in labels
                                                    if r.payload.get("unlabelable"))),

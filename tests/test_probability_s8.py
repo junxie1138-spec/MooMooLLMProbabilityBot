@@ -272,6 +272,36 @@ def test_sizing_charges_only_the_candidates_own_basket(tmp_path, monkeypatch):
     env.store.close()
 
 
+def test_sizing_sees_volatility_drawdown_and_cold_sector_correlation(
+        tmp_path, monkeypatch):
+    captured: list[dict] = []
+    real = runner_module.size_entry
+
+    def capture(**kwargs):
+        captured.append(kwargs)
+        return real(**kwargs)
+    monkeypatch.setattr(runner_module, "size_entry", capture)
+    env = fresh_env(tmp_path, monkeypatch, config=probability_config(
+        probability__sizing__max_entries_per_bar=10,
+        # force cold clusters and a deterministic high-volatility trigger
+        leaderboard__correlation__min_obs=10000,
+        leaderboard__conformity_profiles__high_vol__atr_pct__low=0.0001))
+    env.store.append("feature_snapshot", {"equity": 103_000.0},
+                     producer="test", subject="equity_peak", recorded_at=env.clock())
+    env.fake._positions["AMD"] = {"qty": 10.0, "cost": 120.0}
+    tick_at(env, 10, 0)
+    by_ticker = {kw["ctx"].ticker: kw for kw in captured}
+    nvda = by_ticker["NVDA"]
+    assert nvda["high_volatility"] is True
+    assert nvda["drawdown"] == pytest.approx(
+        (103_000.0 - 101_200.0) / 103_000.0, rel=1e-3)
+    assert nvda["ctx"].cluster == "sector:semis"
+    assert set(nvda["ctx"].cluster_members) == {"NVDA", "AMD"}
+    # AMD is held with no learned cluster: same sector counts as correlated
+    assert nvda["correlated"] is True
+    env.store.close()
+
+
 def test_screen_failure_writes_a_coverage_warning_and_no_entries(tmp_path, monkeypatch):
     env = fresh_env(tmp_path, monkeypatch)
     out = env.runtime.probability_runner.on_bar_close([], now=env.clock())
