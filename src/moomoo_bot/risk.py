@@ -38,6 +38,26 @@ def _half_life_hours(risk_type: str, config: ConfigSnapshot) -> float:
     return float(hl.get(key, 24 if key == "structural" else 6))
 
 
+_TREND_TEXT = {"escalating": "getting worse", "sustained": "staying high",
+               "confirmed_hard_event": "a confirmed hard event",
+               "none": "no clear trend"}
+
+
+def _trend_text(trend: str) -> str:
+    return _TREND_TEXT.get(trend, trend)
+
+
+def _event_text(event: dict[str, Any]) -> str:
+    """Operator-facing description of a portfolio threshold event."""
+    value, band = float(event["value"]), float(event["band"])
+    if event["kind"] == "drawdown":
+        return f"Drawdown alert: account is {value:.1%} below its peak (alert level {band:.0%})"
+    if event["kind"] == "day_pnl_up":
+        return f"Daily gain alert: account is up {value:.1%} today (alert level +{band:.0%})"
+    return (f"Daily loss alert: account is down {abs(value):.1%} today "
+            f"(alert level -{band:.0%})")
+
+
 def provenance_scores(store: EvidenceStore, subject: str, now: datetime,
                       config: ConfigSnapshot) -> dict[str, dict[str, Any]]:
     """§9.2–9.3: dedupe by provenance (repeats never accumulate), decay each by
@@ -297,7 +317,8 @@ class RiskEngine:
         spike = (prev >= 2 and was_above_reduce and R < self._reduce
                  and any(s["score"] > 0 for s in scores.values()))
         if spike:
-            self._notify(f"risk spike_unconfirmed {ticker}: R={R:.2f} fell back — alert only")
+            self._notify(f"Risk on {ticker} spiked then eased back (score {R:.2f}) — "
+                         "no action taken.")
             self._store.append("risk_observation", RiskObservation(
                 ticker=ticker, scope="ticker", risk_type="news_severity",
                 provenance=provenance_key(ticker, "news_severity", "spike"),
@@ -309,7 +330,8 @@ class RiskEngine:
         elif (action == "observe" and self._tier.get(ticker, 0) == 1
               and self._alerted_tier.get(ticker, 0) != 1):
             self._alerted_tier[ticker] = 1
-            self._notify(f"risk observe {ticker}: R={R:.2f} trend={trend}")
+            self._notify(f"Risk rising on {ticker}: score {R:.2f}, {_trend_text(trend)} — "
+                         "watching only, no action.")
             # §9.4 observe row: inform the orchestrator (advisory only)
             if self._triggers is not None:
                 self._triggers.request_cycle(ticker, {"kind": "risk_observe", "R": R,
@@ -330,12 +352,14 @@ class RiskEngine:
         # the close budget or the close cap is evadable via the reduce tier
         caps_action = "close" if self.exit_preempt is not None and action == "reduce" else action
         if not self._caps_allow(ticker, caps_action, now, bypass):
-            self._notify(f"risk {action} {ticker} suppressed by rate caps (R={R:.2f})")
+            self._notify(f"Risk {action} on {ticker} skipped — too many risk actions "
+                         f"recently (score {R:.2f}).")
             return
         fresh = self._fresh(ticker)
         if action == "reduce":
             if not fresh:
-                self._notify(f"risk reduce {ticker} deferred: stale data — alert only")
+                self._notify(f"Risk reduce on {ticker} postponed — prices are stale, "
+                             "no action taken.")
                 return
             qty = float(math.floor(held * self._reduce_fraction))
             if qty <= 0:
@@ -392,9 +416,15 @@ class RiskEngine:
             self._reduces_today += 1
         else:
             self._closes_today += 1
+        cause = ", ".join(p.replace("_", " ") for p in provenance) or "no single source"
+        what = (f"closing {ticker} ({qty:g} shares)" if action == "close"
+                else f"cutting {ticker} from {held:g} to {held - qty:g} shares")
+        summary = (f"{what} — score {R:.2f}, {_trend_text(trend)}, caused by "
+                   f"{cause} (decision {did[:8]})")
         if bypass:
-            self._notify(f"OPERATOR: hard-event risk {action} {ticker} bypassed caps — {reason}")
-        self._notify(f"risk auto-{action} {ticker} qty={qty} decision={did} — {reason}")
+            self._notify(f"OPERATOR: hard-event risk {action} on {ticker} overrode the "
+                         f"usual limits — {summary}")
+        self._notify(f"Risk engine: {summary}")
         self._notify_pm(ticker, action, qty, did, R, trend)
         # advisory cycle for the orchestrator: it may review, never reverse (§9.4)
         if self._triggers is not None:
@@ -469,7 +499,8 @@ class RiskEngine:
                                                         "competition_ceiling"),
                                  "single-stock exposure back under the competition ceiling")
                     self._ceiling_severity.pop(ticker, None)
-                    self._notify(f"competition: {ticker} back under the {ceiling:.0%} ceiling")
+                    self._notify(f"Competition rule: {ticker} is back under the "
+                                 f"{ceiling:.0%} single-stock limit.")
                 continue
             weight = over[ticker]
             # at the ceiling this is already reduce-tier; twice the ceiling is a
@@ -479,8 +510,8 @@ class RiskEngine:
             if prev is None or severity >= prev + 0.1:
                 self.observe(ticker, "concentration", "competition_ceiling", severity, [])
                 self._ceiling_severity[ticker] = severity
-                self._notify(f"competition: {ticker} at {weight:.1%} of equity, "
-                             f"above the {ceiling:.0%} single-stock ceiling")
+                self._notify(f"Competition rule: {ticker} is now {weight:.1%} of the "
+                             f"account — over the {ceiling:.0%} single-stock limit.")
 
     def monitor_portfolio(self, now: datetime) -> list[dict[str, Any]]:
         snap = self._portfolio.snapshot()
@@ -539,8 +570,10 @@ class RiskEngine:
                        "single_name_cap_pct": float(self._config.get(
                            "leaderboard.caps.single_name_pct", 0.08)),
                    }}
+        base = _event_text(event)
         if self._client is None:
-            self._notify(f"portfolio threshold {event} (R={R:.2f}) — PM agent unconfigured")
+            self._notify(f"{base} — but no portfolio-manager AI is configured, so "
+                         "nothing was investigated.")
             return True
         try:
             result = self._client.dispatch("portfolio_manager", "assess_threshold", context,
@@ -551,7 +584,8 @@ class RiskEngine:
         except Exception as exc:
             # monitoring continues and the band stays armed for the next pass (§14)
             log.error("portfolio-manager agent failed: %s — logging no-investigate", exc)
-            self._notify(f"portfolio threshold {event}: PM agent failed ({exc}) — no investigate")
+            self._notify(f"{base} — the portfolio-manager AI call failed ({exc}); "
+                         "will retry at the next check.")
             return False
         if result["investigate"] and not result["abstain"]:
             reason = result["reason"]
@@ -559,11 +593,11 @@ class RiskEngine:
             if self._triggers is not None:
                 self._triggers.request_cycle(ticker, {"kind": "pm_review", "reason": reason,
                                                       "threshold_event": event})
-            self._notify(f"portfolio threshold {event}: PM investigating — {reason}")
+            self._notify(f"{base} — portfolio manager is checking {ticker}: {reason}")
         else:
             reason = result.get("reason", "no reason given")
             log.info("PM no-investigate for %s: %s", event, reason)
-            self._notify(f"portfolio threshold {event}: PM no-investigate — {reason}")
+            self._notify(f"{base} — portfolio manager sees no action needed: {reason}")
         return True
 
     # -- main tick ---------------------------------------------------------------------

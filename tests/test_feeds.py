@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -103,6 +103,26 @@ def test_effective_at_from_source_dates(tmp_path):
     assert recs["macro_official"].effective_at.isoformat() == "2026-11-16T19:00:00+00:00"
     assert recs["sec_filing"].effective_at.isoformat() == "2026-11-16T00:00:00+00:00"
     assert recs["news"].effective_at.isoformat() == "2026-11-16T14:00:00+00:00"
+
+
+def test_items_older_than_max_age_dropped_at_ingest():
+    now = datetime(2026, 11, 19, 15, 0, tzinfo=timezone.utc)
+
+    def item(title, eff):
+        return FeedItem(source="stub", tickers=["NVDA"], title=title, raw=title,
+                        event_type="news", is_official=False, effective_at=eff)
+
+    class Stub:
+        def fetch(self):
+            return [item("fresh", now - timedelta(hours=1)),
+                    item("ancient", now - timedelta(days=30))]
+
+    store = EvidenceStore()
+    runner = FeedRunner(store, {"stub": Stub()}, now=lambda: now,
+                        max_item_age_seconds=7 * 86400)
+    assert runner.poll_once() == 1
+    assert runner.health["stub"]["stale"] == 1
+    assert [r.payload["title"] for r in store.query(type="feed_item")] == ["fresh"]
 
 
 def test_failing_feed_never_blocks_others(tmp_path):

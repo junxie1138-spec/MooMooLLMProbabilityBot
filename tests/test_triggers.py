@@ -361,6 +361,16 @@ def test_cycle_input_triggers_is_a_copy(env):
                for t in engine._running["NVDA"]["triggers"])
 
 
+def test_triggerless_cycle_is_dropped(env):
+    store, clock, engine = env
+    engine._queued["NVDA"] = {"cycle_id": "empty", "lane": "fast", "triggers": [],
+                              "interpretation_ids": set(), "source_item_ids": set()}
+    engine.request_cycle("AMD", {"kind": "scheduled_review"})
+    cycle = engine.dequeue()
+    assert cycle is not None and cycle.ticker == "AMD"
+    assert "NVDA" not in engine._queued
+
+
 def test_cycle_done_reports_activity(env):
     store, clock, engine = env
     rec = add_story(store, clock, "f", event_type="filing", source="sec_filing",

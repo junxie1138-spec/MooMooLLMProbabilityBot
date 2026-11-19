@@ -1,9 +1,14 @@
-# Basket seed lists, sector/theme labels, and ETF look-through holdings.
+# Basket membership, sector/theme labels, and ETF look-through holdings.
 #
-# This file is the CLASSIFICATION surface (plan P1 open item: seed lists need
-# manual review). Every numeric knob — ceilings, weights, caps, thresholds —
-# lives in config.yaml under `leaderboard:` so it is hot-reloaded with the rest
-# of the effective config. This file is hot-reloaded too.
+# low_vol and high_vol are refreshed automatically once per trading day by the
+# discovery screen (see `discovery:` in config.yaml). broad_etf and leveraged
+# stay hand-maintained. Labels and ETF holdings are never rewritten; a newly
+# discovered name simply has no label until one is added here.
+#
+# This file is the CLASSIFICATION surface. Every numeric knob — ceilings,
+# weights, caps, thresholds — lives in config.yaml under `leaderboard:` so it
+# is hot-reloaded with the rest of the effective config. This file is
+# hot-reloaded too.
 #
 # A ticker may appear in more than one basket. It is then ranked in exactly one
 # — the first basket in the order below — and its exposure is counted ONCE for
@@ -15,72 +20,178 @@
 # attributed to a name.
 
 version: 1
-
 baskets:
   broad_etf:
-    label: "Broad market ETFs"
-    tickers: [SPY, QQQ, IWM, DIA, VTI]
+    label: Broad market ETFs
+    tickers:
+    - SPY
+    - QQQ
+    - IWM
+    - DIA
+    - VTI
   low_vol:
-    label: "Low-volatility large caps"
-    tickers: [JNJ, PG, KO, PEP, WMT, COST, MRK, ABBV]
+    label: Low-volatility large caps
+    tickers:
+    - AAPL
+    - AMZN
+    - BRK.B
+    - COST
+    - CSCO
+    - GEV
+    - GOOG
+    - GOOGL
+    - LLY
+    - META
+    - MSFT
+    - TSLA
+    - UNH
+    - V
+    - WMT
   high_vol:
-    label: "High-volatility growth / momentum"
-    tickers: [NVDA, AMD, TSLA, MU, GOOGL, AVGO, PLTR, COIN, SMCI, META]
+    label: High-volatility growth / momentum
+    tickers:
+    - AMAT
+    - AMD
+    - ASML
+    - AVGO
+    - DELL
+    - INTC
+    - LRCX
+    - MRVL
+    - MU
+    - NVDA
+    - ORCL
+    - PLTR
+    - SNDK
+    - SPCX
+    - TSM
   leveraged:
-    label: "Leveraged / inverse ETFs (disabled by ceiling 0.0)"
-    tickers: [TQQQ, SOXL, UPRO]
-
-# Sector/theme labels drive the correlation cluster fallback when a pairwise
-# rho is unavailable or dips below the cluster threshold (plan P5).
+    label: Leveraged / inverse ETFs (disabled by ceiling 0.0)
+    tickers:
+    - TQQQ
+    - SOXL
+    - UPRO
 labels:
-  SPY:  {sector: broad_market, theme: us_large_cap}
-  QQQ:  {sector: broad_market, theme: us_tech}
-  IWM:  {sector: broad_market, theme: us_small_cap}
-  DIA:  {sector: broad_market, theme: us_industrial}
-  VTI:  {sector: broad_market, theme: us_total_market}
-  JNJ:  {sector: healthcare, theme: pharma}
-  MRK:  {sector: healthcare, theme: pharma}
-  ABBV: {sector: healthcare, theme: biotech}
-  PG:   {sector: consumer_staples, theme: household}
-  KO:   {sector: consumer_staples, theme: beverages}
-  PEP:  {sector: consumer_staples, theme: beverages}
-  WMT:  {sector: consumer_staples, theme: retail}
-  COST: {sector: consumer_staples, theme: retail}
-  NVDA: {sector: semiconductors, theme: ai_hardware}
-  AMD:  {sector: semiconductors, theme: ai_hardware}
-  MU:   {sector: semiconductors, theme: memory}
-  AVGO: {sector: semiconductors, theme: ai_hardware}
-  SMCI: {sector: semiconductors, theme: ai_hardware}
-  TSLA: {sector: consumer_discretionary, theme: ev}
-  GOOGL: {sector: communication_services, theme: mega_cap_tech}
-  META: {sector: communication_services, theme: mega_cap_tech}
-  PLTR: {sector: technology, theme: ai_software}
-  COIN: {sector: financials, theme: crypto}
-  TQQQ: {sector: leveraged, theme: nasdaq_3x}
-  SOXL: {sector: leveraged, theme: semis_3x}
-  UPRO: {sector: leveraged, theme: sp500_3x}
-  # Look-through constituents that are not themselves in a basket.
-  AAPL: {sector: technology, theme: mega_cap_tech}
-  MSFT: {sector: technology, theme: mega_cap_tech}
-  AMZN: {sector: consumer_discretionary, theme: mega_cap_tech}
-  NFLX: {sector: communication_services, theme: streaming}
-  UNH:  {sector: healthcare, theme: managed_care}
-  GS:   {sector: financials, theme: banks}
-  JPM:  {sector: financials, theme: banks}
-  HD:   {sector: consumer_discretionary, theme: retail}
-  CAT:  {sector: industrials, theme: machinery}
-  V:    {sector: financials, theme: payments}
-  MCD:  {sector: consumer_discretionary, theme: restaurants}
-
+  SPY:
+    sector: broad_market
+    theme: us_large_cap
+  QQQ:
+    sector: broad_market
+    theme: us_tech
+  IWM:
+    sector: broad_market
+    theme: us_small_cap
+  DIA:
+    sector: broad_market
+    theme: us_industrial
+  VTI:
+    sector: broad_market
+    theme: us_total_market
+  JNJ:
+    sector: healthcare
+    theme: pharma
+  MRK:
+    sector: healthcare
+    theme: pharma
+  ABBV:
+    sector: healthcare
+    theme: biotech
+  PG:
+    sector: consumer_staples
+    theme: household
+  KO:
+    sector: consumer_staples
+    theme: beverages
+  PEP:
+    sector: consumer_staples
+    theme: beverages
+  WMT:
+    sector: consumer_staples
+    theme: retail
+  COST:
+    sector: consumer_staples
+    theme: retail
+  NVDA:
+    sector: semiconductors
+    theme: ai_hardware
+  AMD:
+    sector: semiconductors
+    theme: ai_hardware
+  MU:
+    sector: semiconductors
+    theme: memory
+  AVGO:
+    sector: semiconductors
+    theme: ai_hardware
+  SMCI:
+    sector: semiconductors
+    theme: ai_hardware
+  TSLA:
+    sector: consumer_discretionary
+    theme: ev
+  GOOGL:
+    sector: communication_services
+    theme: mega_cap_tech
+  META:
+    sector: communication_services
+    theme: mega_cap_tech
+  PLTR:
+    sector: technology
+    theme: ai_software
+  COIN:
+    sector: financials
+    theme: crypto
+  TQQQ:
+    sector: leveraged
+    theme: nasdaq_3x
+  SOXL:
+    sector: leveraged
+    theme: semis_3x
+  UPRO:
+    sector: leveraged
+    theme: sp500_3x
+  AAPL:
+    sector: technology
+    theme: mega_cap_tech
+  MSFT:
+    sector: technology
+    theme: mega_cap_tech
+  AMZN:
+    sector: consumer_discretionary
+    theme: mega_cap_tech
+  NFLX:
+    sector: communication_services
+    theme: streaming
+  UNH:
+    sector: healthcare
+    theme: managed_care
+  GS:
+    sector: financials
+    theme: banks
+  JPM:
+    sector: financials
+    theme: banks
+  HD:
+    sector: consumer_discretionary
+    theme: retail
+  CAT:
+    sector: industrials
+    theme: machinery
+  V:
+    sector: financials
+    theme: payments
+  MCD:
+    sector: consumer_discretionary
+    theme: restaurants
 etf_holdings:
   SPY:
-    as_of: "2026-11-17"
-    source: "manual seed — approximate top holdings, refresh weekly"
+    as_of: '2026-11-17'
+    source: manual seed — approximate top holdings, refresh weekly
     coverage: 0.375
     weights:
       NVDA: 0.075
       AAPL: 0.065
-      MSFT: 0.060
+      MSFT: 0.06
       AMZN: 0.038
       GOOGL: 0.032
       META: 0.028
@@ -89,23 +200,23 @@ etf_holdings:
       JPM: 0.016
       V: 0.014
   QQQ:
-    as_of: "2026-11-17"
-    source: "manual seed — approximate top holdings, refresh weekly"
+    as_of: '2026-11-17'
+    source: manual seed — approximate top holdings, refresh weekly
     coverage: 0.52
     weights:
-      NVDA: 0.090
-      AAPL: 0.080
+      NVDA: 0.09
+      AAPL: 0.08
       MSFT: 0.075
       AMZN: 0.055
-      AVGO: 0.050
+      AVGO: 0.05
       META: 0.045
-      GOOGL: 0.040
+      GOOGL: 0.04
       TSLA: 0.035
       NFLX: 0.025
       COST: 0.025
   VTI:
-    as_of: "2026-11-17"
-    source: "manual seed — approximate top holdings, refresh weekly"
+    as_of: '2026-11-17'
+    source: manual seed — approximate top holdings, refresh weekly
     coverage: 0.331
     weights:
       NVDA: 0.065
@@ -119,23 +230,23 @@ etf_holdings:
       JPM: 0.014
       V: 0.012
   DIA:
-    as_of: "2026-11-17"
-    source: "manual seed — approximate top holdings, refresh weekly"
+    as_of: '2026-11-17'
+    source: manual seed — approximate top holdings, refresh weekly
     coverage: 0.42
     weights:
-      UNH: 0.080
-      GS: 0.060
+      UNH: 0.08
+      GS: 0.06
       MSFT: 0.055
       HD: 0.045
-      CAT: 0.040
+      CAT: 0.04
       V: 0.035
-      MCD: 0.030
+      MCD: 0.03
       NVDA: 0.028
       AAPL: 0.025
       AMZN: 0.022
   IWM:
-    as_of: "2026-11-17"
-    source: "manual seed — small-cap top holdings are each <1%, refresh weekly"
+    as_of: '2026-11-17'
+    source: manual seed — small-cap top holdings are each <1%, refresh weekly
     coverage: 0.024
     weights:
       SMCI: 0.006

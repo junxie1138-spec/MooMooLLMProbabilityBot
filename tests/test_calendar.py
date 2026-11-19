@@ -3,6 +3,7 @@ from datetime import date, datetime, time
 import pytest
 
 from moomoo_bot.calendar import (
+    BROKER_CACHE_SECONDS,
     HALF_DAY_CLOSE,
     REGULAR_CLOSE,
     MarketCalendar,
@@ -89,6 +90,53 @@ def test_broker_failure_falls_back_local():
 
     c = MarketCalendar(broken)
     assert c.session(date(2026, 11, 17)).is_open
+
+
+def test_broker_market_state_cached_for_ttl():
+    d = date(2026, 11, 17)
+    now = [0.0]
+    calls = []
+
+    def provider(day):
+        calls.append(day)
+        return SessionInfo(day, True, time(9, 30), REGULAR_CLOSE, source="broker")
+
+    c = MarketCalendar(provider, clock=lambda: now[0])
+    assert c.session(d).is_open
+    assert c.session(d).is_open
+    assert calls == [d]
+    now[0] += BROKER_CACHE_SECONDS - 0.1
+    c.session(d)
+    assert calls == [d]
+    now[0] += 0.2
+    c.session(d)
+    assert calls == [d, d]
+
+
+def test_broker_failure_cached_for_ttl():
+    d = date(2026, 11, 17)
+    now = [0.0]
+    calls = []
+
+    def broken(_):
+        calls.append(1)
+        raise RuntimeError("gateway down")
+
+    c = MarketCalendar(broken, clock=lambda: now[0])
+    assert c.session(d).is_open
+    assert c.session(d).is_open
+    assert len(calls) == 1
+
+
+def test_pre_market_broker_closed_does_not_move_schedule():
+    d = date(2026, 11, 17)
+    c = MarketCalendar(lambda _: SessionInfo(d, is_open=False, source="broker"))
+    assert not c.session(d).is_open  # current reading is conservatively closed
+    assert c.scheduled_session(d).is_open  # the day still has a session schedule
+    pre = datetime(2026, 11, 17, 8, 0, tzinfo=ET)
+    assert c.next_session_open(pre).isoformat() == "2026-11-17T09:30:00-05:00"
+    after = datetime(2026, 11, 17, 16, 30, tzinfo=ET)
+    assert c.previous_session_close(after).isoformat() == "2026-11-17T16:00:00-05:00"
 
 
 def test_daily_loss_window_includes_overnight_gap():

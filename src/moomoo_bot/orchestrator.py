@@ -15,7 +15,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .baskets import BasketManager, BasketSnapshot
@@ -44,6 +44,20 @@ class _CycleBudgetExceeded(Exception):
 
 
 _STOP = object()  # critic loop says: do not validate this cycle
+
+
+def _coerce_analyst_drift(role: str, result: Any) -> Any:
+    """Live drift (soak 2026-11-19): fundamental factor lists arrive as plain
+    strings. Wrap them in the contract shape instead of paying an LLM repair."""
+    if role != "fundamental_analyst" or not isinstance(result, dict):
+        return result
+    out = dict(result)
+    for key in ("positive_factors", "negative_factors"):
+        items = out.get(key)
+        if isinstance(items, list):
+            out[key] = [{"factor": item, "evidence_ids": []} if isinstance(item, str)
+                        else item for item in items]
+    return out
 
 
 @dataclass
@@ -114,6 +128,21 @@ class ContextBuilder:
         }
 
 
+def horizon_review_deadline(horizon: str, now: datetime,
+                            config: ConfigSnapshot) -> datetime | None:
+    """Map the agent's free-text horizon onto a re-check deadline. Unparseable
+    text falls into the day bucket so no position escapes the check."""
+    text = (horizon or "").strip().lower()
+    if not text:
+        return None
+    if text in ("h", "hr", "hrs") or any(
+            k in text for k in ("hour", "intraday", "session", "cycle")):
+        return now + timedelta(hours=float(config.get("reviews.horizon_review.hours", 4)))
+    if text in ("w", "wk", "wks") or "week" in text or "month" in text:
+        return now + timedelta(days=float(config.get("reviews.horizon_review.weeks", 14)))
+    return now + timedelta(days=float(config.get("reviews.horizon_review.days", 3)))
+
+
 class ThesisLog:
     """§11: append-only active/invalidated/superseded lifecycle. Invalidation
     records which condition fired + against which evidence; an invalidated
@@ -131,13 +160,17 @@ class ThesisLog:
             return rec
         return None
 
-    def record(self, payload: dict[str, Any], decision_id: str) -> str:
+    def record(self, payload: dict[str, Any], decision_id: str,
+               config: ConfigSnapshot) -> str:
         ticker = payload["ticker"]
         prior = self.active(ticker)
+        deadline = horizon_review_deadline(payload.get("horizon", ""), self._now(), config)
         thesis = Thesis(
             ticker=ticker, thesis_text=payload["thesis"], assumptions=[],
             supporting_evidence_ids=list(payload.get("thesis_evidence_ids", [])),
             invalidation_conditions=[payload["invalidation"]], status="active",
+            horizon=payload.get("horizon", ""),
+            review_by=to_utc_iso(deadline) if deadline else None,
         )
         return self._store.append(
             "thesis", thesis.to_payload(), producer="orchestrator", subject=ticker,
@@ -156,6 +189,8 @@ class ThesisLog:
             invalidation_conditions=list(prior.payload.get("invalidation_conditions", [])),
             status="invalidated", invalidated_by=condition,
             invalidation_evidence_ids=evidence_ids,
+            horizon=prior.payload.get("horizon", ""),
+            review_by=prior.payload.get("review_by"),
         )
         tid = self._store.append(
             "thesis", thesis.to_payload(), producer="orchestrator", subject=ticker,
@@ -180,6 +215,7 @@ class Orchestrator:
                  portfolio: PortfolioState, validator: ProposalValidator,
                  execution: Any, calendar: MarketCalendar, *,
                  trigger_engine: Any = None,
+                 entry_gate: Callable[[str], str | None] | None = None,
                  now: Callable[[], datetime] = now_utc,
                  alert: Callable[[str], None] | None = None):
         self._store = store
@@ -190,11 +226,14 @@ class Orchestrator:
         self._execution = execution
         self._calendar = calendar
         self._triggers = trigger_engine
+        self._entry_gate = entry_gate
         self._now = now
         self._alert = alert
         self._builder = ContextBuilder(store, portfolio, now=now)
         self._thesis = ThesisLog(store, portfolio, now=now)
         self._reviews_fired: set[tuple[str, str]] = set()
+        # shortcut: cooldown memory resets on restart; one extra research pass per ticker
+        self._research_seen: dict[str, tuple[datetime, frozenset[str]]] = {}
 
     def _current_config(self) -> ConfigSnapshot:
         # a cycle grabs the snapshot once at start and validates against it for
@@ -261,8 +300,21 @@ class Orchestrator:
                     ticker=cycle.ticker, recorded_at=started_at)
                 self._transition(cyc, "abandoned", actor="orchestrator",
                                  reason="cost governor: token budget exhausted — no new cycles (§12)")
-                self._notify(f"cycle {cycle.cycle_id} abstained: token budget exhausted")
+                self._notify(f"Skipped {cycle.ticker}: the AI budget for new "
+                             "research is used up — no trade decision made.")
                 return
+
+            cooldown = float(config.get("budgets.research_cooldown_seconds", 0))
+            reason = self._cooldown_reason(cycle, started_at, cooldown, safety_critical)
+            if reason is not None:
+                cyc.decision_id = create_decision(
+                    self._store, producer="orchestrator", trigger=trigger,
+                    config_snapshot=config.as_dict(), evidence_ids=evidence_ids,
+                    ticker=cycle.ticker, recorded_at=started_at)
+                self._transition(cyc, "abandoned", actor="orchestrator", reason=reason)
+                log.info("cycle %s skipped: %s", cycle.cycle_id, reason)
+                return
+            self._research_seen[cycle.ticker] = (started_at, frozenset(evidence_ids))
 
             self._invalidate_contradicted(cycle)
             context = self._builder.build(cycle, config)
@@ -320,6 +372,12 @@ class Orchestrator:
             return raw  # invalid shape: validation/repair owns the one repair (§8.1)
         if not self._critic_applies(raw, cyc.config, gov):
             return raw
+        if raw.get("action") == "buy":
+            blocked = self._entry_block_reason(cyc)
+            if blocked is not None:
+                # the entry cannot execute anyway; spend no critic tokens on it
+                log.info("critic skipped for %s: %s", cyc.ticker, blocked)
+                return raw
         try:
             findings = self._dispatch(cyc, "critic", "critique", {**context, "proposal": raw})
         except AgentError as exc:
@@ -394,6 +452,9 @@ class Orchestrator:
             return
         action = payload.get("action")
         if action in ("hold", "no-action"):
+            if action == "hold" and self._current_weight(cyc.ticker) > 0:
+                # an explicit hold renews the thesis with a fresh horizon
+                self._thesis.record(payload, cyc.decision_id, cyc.config)
             self._transition(cyc, "abandoned", actor="orchestrator",
                              reason=f"{action}: no exposure change")
             return
@@ -412,12 +473,16 @@ class Orchestrator:
         if not self._transition(cyc, "approved", actor="orchestrator",
                                 reason="approved for execution"):
             return
-        self._thesis.record(payload, cyc.decision_id)
+        self._thesis.record(payload, cyc.decision_id, cyc.config)
         # §13: risk-reducing exits must not be blocked by an entries pause
         priority = "entry" if action == "buy" else "risk"
         self._execution.queue_decision(cyc.decision_id, priority=priority)
-        self._notify(f"decision {cyc.decision_id} approved: {action} {payload.get('ticker')} "
-                     f"target={payload.get('target_weight')}")
+        weight = payload.get("target_weight")
+        size = (f"{float(weight):.1%} of the account"
+                if isinstance(weight, (int, float)) else "size not set")
+        self._notify(f"{'Buy' if action == 'buy' else 'Sell'} approved: "
+                     f"{payload.get('ticker')} — {size} "
+                     f"(decision {cyc.decision_id[:8]})")
 
     # -- decision-log helpers ---------------------------------------------------------
 
@@ -468,13 +533,14 @@ class Orchestrator:
         except SchemaError as exc:
             log.error("decision %s: transition to %s rejected: %s",
                       cyc.decision_id, to_state, exc)
-            self._notify(f"decision {cyc.decision_id} halted: {to_state} rejected ({exc})")
+            self._notify(f"Decision on {cyc.ticker} stopped: the {to_state} step "
+                         f"was rejected ({exc}).")
             return False
         return True
 
     def _abandon(self, cyc: _Cycle, reason: str) -> None:
         if self._transition(cyc, "abandoned", actor="orchestrator", reason=reason):
-            self._notify(f"decision {cyc.decision_id} abstained: {reason}")
+            self._notify(f"Skipped {cyc.ticker}: {reason}.")
 
     def _append_proposal(self, cyc: _Cycle, payload: dict) -> None:
         self._store.append("proposal", payload, producer="orchestrator",
@@ -503,7 +569,9 @@ class Orchestrator:
         error: str | None = None
         try:
             result = self._client.dispatch(role, task, context, timeout=cyc.timeout)
-            if task in ("analyze", "critique"):
+            if task == "analyze":
+                result = self._validated_analyst(cyc, role, result, context)
+            elif task == "critique":
                 try:
                     validate_agent_output(role, result, context)
                 except SchemaError as exc:
@@ -522,6 +590,36 @@ class Orchestrator:
             self._record_agent(cyc, role, task, result, used, error,
                                int((time.monotonic() - started) * 1000))
         return result
+
+    def _validated_analyst(self, cyc: _Cycle, role: str, result: Any,
+                           context: dict) -> Any:
+        """One repair attempt for a schema miss; unknown citations are stripped
+        on the first pass (audited, never silent) instead of buying a repair —
+        a live soak lost 6 of 40 analyst outputs to exactly these drifts."""
+        repairs = int(cyc.config.get("budgets.schema_repairs", 1))
+        for attempt in range(repairs + 1):
+            result = _coerce_analyst_drift(role, result)
+            try:
+                dropped = validate_agent_output(role, result, context,
+                                                strict_evidence=False)
+            except SchemaError as exc:
+                if attempt >= repairs:
+                    raise AgentError(str(exc)) from exc
+                log.warning("analyst %s output rejected (%s) — one repair", role, exc)
+                self._record_agent(cyc, role, "analyze", result, 0, str(exc), 0,
+                                   kind="agent_output_invalid")
+                result = self._client.dispatch(
+                    role, "repair",
+                    {**context, "invalid_output": result, "validation_error": str(exc)},
+                    timeout=cyc.timeout)
+                continue
+            if dropped:
+                log.warning("analyst %s cited unknown evidence %s — dropped", role, dropped)
+                self._record_agent(cyc, role, "analyze",
+                                   {"dropped_evidence_ids": dropped}, 0, None, 0,
+                                   kind="evidence_ids_dropped")
+            return result
+        raise AgentError(f"{role}: invalid output")
 
     def _record_agent(self, cyc: _Cycle, role: str, task: str, output: Any, tokens: int,
                       error: str | None, latency_ms: int, *, kind: str = "agent_output") -> None:
@@ -575,6 +673,51 @@ class Orchestrator:
         if applies and gov["critic_large_only"] and not self._is_large(raw, config):
             applies = False
         return applies
+
+    def _cooldown_reason(self, cycle: CycleInput, now: datetime, cooldown: float,
+                         safety_critical: bool) -> str | None:
+        """Skip repeat research for a ticker unless a trigger is safety-critical,
+        risk-reducing, a horizon review, an entry, or carries evidence not seen
+        by the last research run."""
+        if cooldown <= 0 or safety_critical:
+            return None
+        # an entry is the action point of the bar-close pipeline: its own
+        # 2-per-bar cap bounds the cost, and a delay can miss the move
+        if any(t.get("kind") in RISK_REDUCING_KINDS
+               or t.get("kind") in ("horizon_review", "leaderboard_entry")
+               for t in cycle.triggers):
+            return None
+        last = self._research_seen.get(cycle.ticker)
+        if last is None:
+            return None
+        last_at, seen = last
+        new_ids = set(cycle.interpretation_ids) | set(cycle.source_item_ids)
+        if new_ids - seen:
+            return None
+        age = (now - last_at).total_seconds()
+        if age >= cooldown:
+            return None
+        return (f"research cooldown: {cycle.ticker} researched {age:.0f}s ago "
+                f"with no new evidence (cooldown {cooldown:.0f}s)")
+
+    def _entry_block_reason(self, cyc: _Cycle) -> str | None:
+        """Why a buy proposal cannot execute if validated now. Used only to skip
+        the critic; validation remains the authority on rejection."""
+        if (not cyc.config.get("market.allow_extended_hours", False)
+                and not self._calendar.is_regular_session(self._now())):
+            return "outside regular session"
+        self._portfolio.ensure_fresh()  # agent calls outlived the snapshot window
+        if not self._portfolio.entries_allowed():
+            return "entries blocked: gateway down or stale state"
+        stale = float(cyc.config.get("state.state_stale_seconds", 60))
+        age = self._portfolio.quote_age_seconds(cyc.ticker)
+        if age is None or age > stale:
+            return f"stale or missing quote for {cyc.ticker}"
+        if self._entry_gate is not None:
+            why = self._entry_gate(cyc.ticker)
+            if why:
+                return f"entry gate: {why}"
+        return None
 
     def _revision_warranted(self, findings: dict, config: ConfigSnapshot) -> bool:
         """§7: revision costs a full-context call, so it runs only for a named
@@ -652,7 +795,7 @@ class Orchestrator:
                 resolved = resolve_et_schedule(hhmm, et.date())
             except ValueError as exc:
                 log.warning("skipping review schedule %s on %s: %s", hhmm, et.date(), exc)
-                self._notify(f"scheduled review {hhmm} on {et.date()} skipped: {exc}")
+                self._notify(f"Skipped the {hhmm} ET scheduled review: {exc}.")
                 continue
             instant = parse_utc(resolved["utc"])
             if instant <= now:
@@ -663,6 +806,39 @@ class Orchestrator:
                             ticker, {"kind": "scheduled_review", "schedule_et": resolved["et"],
                                      "resolved_utc": resolved["utc"]})
                 due.append({"schedule_et": resolved["et"], "resolved_utc": resolved["utc"]})
+        return due
+
+    def horizon_reviews_due(self) -> list[dict[str, Any]]:
+        """One review per thesis once its stated horizon has run out: the agent
+        must either exit/reduce or renew the thesis with a hold and a new
+        horizon — the deadline is never extended silently."""
+        now = self._now()
+        if not self._calendar.is_trading_day(to_et(now).date()):
+            return []
+        fired = {r.payload.get("thesis_id") for r in self._store.query(
+            type="thesis_update", limit=10000)
+            if r.payload.get("flag") == "horizon_review_requested"}
+        due: list[dict[str, Any]] = []
+        for ticker in self._held_tickers():
+            thesis = self._thesis.active(ticker)
+            if thesis is None or thesis.id in fired:
+                continue
+            review_by = thesis.payload.get("review_by")
+            if not review_by or parse_utc(review_by) > now:
+                continue
+            self._store.append(
+                "thesis_update",
+                {"thesis_id": thesis.id, "ticker": ticker,
+                 "flag": "horizon_review_requested",
+                 "horizon": thesis.payload.get("horizon"), "review_by": review_by},
+                producer="orchestrator", subject=ticker, recorded_at=now)
+            if self._triggers is not None:
+                self._triggers.request_cycle(
+                    ticker, {"kind": "horizon_review", "thesis_id": thesis.id,
+                             "horizon": thesis.payload.get("horizon"),
+                             "review_by": review_by})
+            due.append({"ticker": ticker, "thesis_id": thesis.id,
+                        "horizon": thesis.payload.get("horizon"), "review_by": review_by})
         return due
 
     def _notify(self, message: str) -> None:
@@ -819,7 +995,7 @@ class EntryPipeline:
                     f"is after now {to_utc_iso(now)}")
         snap = self._portfolio.snapshot()
         if snap is None:
-            self._notify("entry pipeline: no portfolio snapshot — nothing proposed")
+            self._notify("No entries checked: portfolio data is unavailable.")
             return []
         baskets = self._baskets.current()
         clusters = latest_clusters(self._store, as_of=now)
@@ -872,9 +1048,9 @@ class EntryPipeline:
                        "sizing": decision.as_dict(), "as_of": to_utc_iso(now)}
             self._triggers.request_cycle(row.ticker, trigger, lane="slow")
             fired.append(trigger)
-        self._notify(f"leaderboard bar close: {entries} entries, "
-                     f"{len(fired) - entries} reviews/reduces, {len(deferred)} deferred"
-                     + (f" ({'; '.join(deferred)})" if deferred else ""))
+        self._notify(f"Bar close: {entries} new buy(s) queued for review, "
+                     f"{len(fired) - entries} review/reduce, {len(deferred)} skipped"
+                     + (f" — {'; '.join(deferred)}" if deferred else ""))
         return fired
 
     def _event_kind(self, action: str, row: Any, band: str, persist: int,

@@ -9,7 +9,7 @@ Tasks are `assess_threshold` and `risk_action`. Their response requirements diff
 
 ## Threshold assessment
 
-Receive `context.portfolio`, `context.risk_level`, `context.threshold_event`, and `context.candidate_tickers`; no cycle ticker is supplied. Decide only whether investigation is warranted. When `investigate` is true, choose `ticker` only from `candidate_tickers`. If no suitable candidate exists, return `investigate: false`; `ticker: "portfolio"` is permitted only when not investigating. Never choose an off-list ticker or an arbitrary fallback.
+Receive `context.portfolio`, `context.risk_level`, `context.threshold_event`, `context.candidate_tickers`, and `context.risk_thresholds`; no cycle ticker is supplied. Decide only whether investigation is warranted. When `investigate` is true, choose `ticker` only from `candidate_tickers`. If no suitable candidate exists, return `investigate: false`; `ticker: "portfolio"` is permitted only when not investigating. Never choose an off-list ticker or an arbitrary fallback.
 
 Return only JSON matching `contracts/portfolio_assessment.schema.json`. This illustrative no-investigation example is not a default answer:
 ```json
@@ -17,6 +17,18 @@ Return only JSON matching `contracts/portfolio_assessment.schema.json`. This ill
 ```
 
 Copy `risk_level` from context and `trigger_type` from `context.threshold_event.kind`; allowed event kinds are `drawdown`, `day_pnl_up`, and `day_pnl_down`. Give a nonempty reason. If the supplied information cannot support a judgment, return `investigate: false`, `abstain: true`, and an explanatory `abstain_reason`.
+
+## Investigation rule
+
+Apply in order. `risk_thresholds` is supplied by the application and is authoritative.
+
+1. No held position (`portfolio.positions` is empty) → `investigate: false`.
+2. `threshold_event.kind = day_pnl_up` → `investigate: true` only when a held position's `market_val` is at or above `risk_thresholds.single_name_cap_pct` × `portfolio.equity`; otherwise false.
+3. `threshold_event.kind = drawdown` → `investigate: true` only when `threshold_event.band` is at or above `risk_thresholds.material_drawdown_band`.
+4. `threshold_event.kind = day_pnl_down` → `investigate: true` only when `threshold_event.band` is at or above `risk_thresholds.material_day_pnl_band`.
+5. When investigating, choose the held position with the largest `market_val`; never a non-held candidate.
+
+Do not infer or invent bands, caps, or thresholds. If a required `risk_thresholds` field is missing, return `investigate: false` with `abstain: true` and an explanatory `abstain_reason`.
 
 ## Risk-action notification
 

@@ -23,6 +23,11 @@ decision path**, not the existing data, leaderboard, risk, or execution foundati
 Probability operation requires a deliberate configuration change and restart;
 this repository does not silently enable it.
 
+The checked-in account pin is `5827152`, the generic paper test book, not the
+`5829978` challenge book. Restore the contest pin before competition operation
+and verify account state at startup; sizing uses actual broker equity, not the
+configured $100k initial challenge stake.
+
 | Setting | Checked-in value | Probability cutover value |
 | --- | --- | --- |
 | `strategy.engine` | `leaderboard` | `probability` |
@@ -153,10 +158,13 @@ fallback. At each bar close the runner processes pending labels and refits
 
 ### Forecasts, base rates, and decisions
 
-- **Screen:** score conformity, news, and momentum within configured baskets.
-  Select up to five names per basket, prioritize held names and basket order,
-  and cap the total at five forecasts per bar. Rank selects research candidates;
-  it does not enter the probability sizing formula.
+- **Screen:** rank conformity and momentum within configured baskets. News
+  gates momentum and entries but is not a weighted rank component. Daily
+  discovery refreshes the low/high-volatility baskets while retaining held names;
+  broad ETFs and leveraged baskets stay manually maintained. Select up to five
+  names per basket, prioritize held names and basket order, and cap the total at
+  five forecasts per bar. Rank selects research candidates; it does not enter
+  the probability sizing formula.
 - **Geometry:** multi-session regular-hours ATR sets the stop, clamped to
   100–300 basis points, with a 1.5 reward/risk target. The current horizon is
   four 15-minute bars (one hour), still provisional pending measured comparison
@@ -225,9 +233,9 @@ these are important distinctions in the current implementation:
   fitting covers `long_bracket`; the direction gate uses the raw model answer.
 - **The watcher is not independent of the main process.** It polls between full
   ticks and before forecasting, but synchronous feed/agent/broker work can delay
-  it. The one-second setting is a target, not a guarantee: the configured quote
-  limiter stretches polling to four seconds at three open brackets, before
-  additional I/O latency.
+  it. The one-second setting is a target, not a guarantee: the manager computes
+  four seconds at three open brackets, before additional I/O latency or contention
+  for the shared market-data quota from quotes, klines, order books, and snapshots.
 - **Costs are configured estimates**, not an automatically fitted broker-cost
   model. Volatility/drawdown sizing modifiers exist as primitives, but the
   runtime currently passes confidence and same-cluster exposure, not live
@@ -253,7 +261,8 @@ uv run pytest -m 'not slow'
 ```
 
 Fill the local, gitignored secrets file. Qoder's MCP proxy and cloud agents use
-`qoder_cloud.api_key` and `workspace_id`; the MooMoo connector needs OAuth consent.
+`qoder_cloud.api_key` (a Qoder personal access token); the MooMoo connector needs
+OAuth consent.
 Telegram and Alpaca News have separate optional credentials. No local OpenD
 server is used by the current transport; Alpaca is a news source, not a trading
 venue. Secrets are excluded from agent context and config snapshots.
@@ -295,7 +304,8 @@ legs as missing proposals. See the runbook for the v2 audit procedure.
 | [ranking.py](src/moomoo_bot/ranking.py), [scoring/](src/moomoo_bot/scoring/), [features.py](src/moomoo_bot/features.py) | Deterministic candidate screen and market features |
 | [bars.py](src/moomoo_bot/bars.py), [calendar.py](src/moomoo_bot/calendar.py) | Completed bars, adjustment epochs, UTC storage and Eastern Time sessions |
 | [feeds.py](src/moomoo_bot/feeds.py), [interpret.py](src/moomoo_bot/interpret.py) | News/filings/macro ingestion and bounded evidence interpretation |
-| [qoder-agents/](qoder-agents/), [contracts/](src/moomoo_bot/contracts/) | Agent roles and strict output contracts, including the probability forecaster |
+| [discovery.py](src/moomoo_bot/discovery.py) | Daily stock screening and low/high-volatility basket refresh |
+| [qca_transport.py](src/moomoo_bot/qca_transport.py), [qoder-agents/](qoder-agents/), [contracts/](src/moomoo_bot/contracts/) | QCA session transport, agent roles, and strict output contracts, including the probability forecaster |
 | [validation.py](src/moomoo_bot/validation.py), [execution.py](src/moomoo_bot/execution.py), [broker/](src/moomoo_bot/broker/) | Entry checks, durable intents, order reconciliation, paper-only broker transport |
 | [risk.py](src/moomoo_bot/risk.py), [operator.py](src/moomoo_bot/operator.py) | Risk observations, deterministic reductions/closes, pause/resume/flatten/kill |
 | [store/](src/moomoo_bot/store/), [measurement.py](src/moomoo_bot/measurement.py) | Append-only evidence, forecast/trade histories, calibration and P&L reporting |

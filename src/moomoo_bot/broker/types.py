@@ -15,6 +15,10 @@ class NotConnectedError(BrokerError):
     pass
 
 
+class RateLimitError(BrokerError):
+    """Broker quota exhausted (ret_code -11). Retrying immediately makes it worse."""
+
+
 @dataclass(frozen=True)
 class Quote:
     ticker: str
@@ -22,6 +26,18 @@ class Quote:
     volume: float
     timestamp: datetime
     quote_type: str = "unknown"  # realtime | delayed | synthetic | unknown (gate 1/5)
+
+
+@dataclass(frozen=True)
+class ScreenRow:
+    """One screener result. Values are the bot's own units (USD, percent), not
+    the screener's pre-scaled integers."""
+
+    ticker: str
+    price: float | None = None
+    market_cap: float | None = None
+    turnover_usd: float | None = None       # average daily dollar volume, 5 sessions
+    range_pct: float | None = None          # 20-session high-low range, percent
 
 
 @dataclass(frozen=True)

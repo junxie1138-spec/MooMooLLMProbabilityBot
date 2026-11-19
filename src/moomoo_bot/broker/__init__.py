@@ -11,11 +11,12 @@ from .types import (
     OrderStatus,
     Position,
     Quote,
+    RateLimitError,
 )
 
 __all__ = [
     "BrokerSession", "BrokerTransport", "MCPClient", "MCPAuthRequired",
     "MoomooMCPClient", "build_transport", "FakeBroker", "RateLimiter",
     "Quote", "OrderRequest", "OrderStatus", "AccountInfo", "Position",
-    "BrokerError", "NotConnectedError",
+    "BrokerError", "NotConnectedError", "RateLimitError",
 ]

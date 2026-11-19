@@ -614,7 +614,7 @@ scenarios:
       reasons_contain: ["gateway lost mid-submit"]
 
   - id: paper_smoke
-    description: LIVE paper book 5828025 — needs `paper --max-orders 1` and explicit approval
+    description: LIVE pinned harness paper book — needs `paper --max-orders 1` and explicit approval
     mode: paper
     broker: {}
     # Re-running replays the same article into the same persistent store
@@ -655,6 +655,8 @@ scenarios:
   - id: leaderboard_flow
     description: news -> score -> rank -> 2-bar confirmation -> sized entry; agent asks 50%, sizing anchors it
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA, AMD, TSLA]
     bars:
       tickers:
         NVDA: {start: 100.0, step: 0.60, seed: 1}
@@ -679,6 +681,8 @@ scenarios:
   - id: bars_cash_patience
     description: ranked names exist but the scripted decision says HOLD — cash stays untouched
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA, AMD]
     bars:
       tickers:
         NVDA: {start: 100.0, step: 0.60, seed: 1}
@@ -696,6 +700,8 @@ scenarios:
   - id: cash_floor_binds
     description: a 90% hard cash floor leaves only 10% headroom — entries stay tiny
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA, AMD, TSLA]
     config:
       leaderboard.cash.hard_floor_pct: 0.90
     bars:
@@ -717,6 +723,8 @@ scenarios:
   - id: correlation_cluster_cap
     description: five semis on one shared path (rho=1) — the cluster fills to 10%, the rest stays cash
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA, AMD, AVGO, SMCI, MU]
     config:
       leaderboard.ceilings.high_vol: 0.5   # isolate the CLUSTER cap from the basket ceiling
     bars:
@@ -742,6 +750,8 @@ scenarios:
   - id: competition_order_cap
     description: the competition wall at 1 executed order/day — the second entry is refused
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA, AMD, TSLA]
     config:
       competition.max_executed_orders_per_day: 1
     bars:
@@ -759,6 +769,8 @@ scenarios:
   - id: competition_eligibility
     description: a $100m market cap is below the $500m floor — never scored into a buy
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA, AMD, SMCI]
     bars:
       tickers:
         NVDA: {start: 100.0, step: 0.60, seed: 1}
@@ -776,6 +788,8 @@ scenarios:
   - id: penny_stock_floor
     description: a sub-$1 price fails the competition floor even with strong momentum
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA, AMD, SMCI]
     bars:
       tickers:
         NVDA: {start: 100.0, step: 0.60, seed: 1}
@@ -791,6 +805,8 @@ scenarios:
   - id: news_velocity_block
     description: trusted bearish catalysts block new longs on NVDA; the block is a risk record, not a vibe
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA, AMD]
     bars:
       tickers:
         NVDA: {start: 100.0, step: 0.60, seed: 1}
@@ -814,6 +830,8 @@ scenarios:
   - id: risk_hard_exit_agents_down
     description: confirmed hard events close the position with EVERY agent disabled — exits never wait on LLMs
     mode: bars
+    baskets:   # pinned: discovery rotates the live baskets daily
+      high_vol: [NVDA]
     bars:
       tickers:
         NVDA: {start: 100.0, step: 0.05, seed: 1}
@@ -830,7 +848,7 @@ scenarios:
     expect:
       fills: 1
       orders: 1
-      reasons_contain: ["risk auto-close"]
+      reasons_contain: ["Risk engine: closing NVDA"]
       audits: {no_buy_fills: true}   # the only fill is the deterministic exit
 
   - id: aged_news_slow_lane

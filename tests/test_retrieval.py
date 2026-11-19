@@ -51,6 +51,28 @@ def test_get_evidence_skips_missing(store):
     assert [r["id"] for r in out] == [a]
 
 
+def test_search_hides_gate_rejected_items(store):
+    t0 = now_utc()
+    rejected = store.append("feed_item", {"ticker": "AMD", "title": "AMD in passing"},
+                            producer="news", recorded_at=t0)
+    rejected_extraction = store.append(
+        "extraction", {"source_item_id": rejected, "admitted": False, "reason": "no keyword"},
+        producer="laya", subject=rejected, recorded_at=t0 + timedelta(minutes=1))
+    admitted = store.append("feed_item", {"ticker": "AMD", "title": "AMD beats"},
+                            producer="news", recorded_at=t0)
+    store.append("extraction", {"source_item_id": admitted, "admitted": True, "reason": "ok"},
+                 producer="laya", subject=admitted, recorded_at=t0)
+    ungated = store.append("feed_item", {"ticker": "AMD", "title": "AMD other"},
+                           producer="p", recorded_at=t0)
+
+    ids = {r["id"] for r in search_evidence(store, ticker="AMD")}
+    assert rejected not in ids and rejected_extraction not in ids
+    assert admitted in ids and ungated in ids
+    # bitemporal: before the verdict was recorded the item was still visible
+    assert rejected in {r["id"] for r in search_evidence(
+        store, ticker="AMD", as_of=t0 + timedelta(seconds=30))}
+
+
 def test_superseded_hidden_from_search(store):
     a = store.append("feed_item", {"ticker": "NVDA", "title": "wrong"}, producer="p")
     store.append("feed_item", {"ticker": "NVDA", "title": "right"}, producer="p",

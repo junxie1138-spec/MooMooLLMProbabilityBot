@@ -31,6 +31,9 @@ log = logging.getLogger(__name__)
 _PENDING_STATES = frozenset({"proposed", "criticized", "revised", "validated",
                              "risk_checked", "approved"})
 
+_KIND_LABELS = {"alert": "ALERT", "control": "STATUS", "info": "INFO",
+                "digest": "DIGEST"}
+
 
 class ControlState:
     """Shared pause/kill posture read by S9 (cycles) and S11 (entries)."""
@@ -123,7 +126,8 @@ class TelegramNotifier:
 
     def notify(self, message: str, kind: str = "info") -> str:
         try:
-            text = f"[{kind}] {format_dual(self._now(), self._tz)} — {message}"
+            text = (f"[{_KIND_LABELS.get(kind, kind)}] "
+                    f"{format_dual(self._now(), self._tz)} — {message}")
         except Exception as exc:  # a bad operator_timezone must never raise post-mutation
             log.error("notification timestamp failed: %s", exc)
             text = f"[{kind}] {message}"
@@ -191,7 +195,16 @@ class OperatorControls:
                 "operator pause: flatten", entries_only=True)
             result["exited"] = self._exit_all("flatten", "operator pause: flatten")
         # stop_entries never liquidates — pausing is not a silent flatten (§13)
-        self._notifier.notify(f"paused ({variant}) by {operator}", "control")
+        detail = {
+            "stop_entries": "new buys paused, open orders left alone",
+            "cancel_orders": (f"new buys paused, {result['cancelled_orders']} open "
+                              "buy order(s) cancelled"),
+            "flatten": (f"new buys paused, {result['cancelled_orders']} open buy "
+                        f"order(s) cancelled, {len(result['exited'])} position(s) exited"),
+        }[variant]
+        self._notifier.notify(
+            f"Trading paused by {operator}: {detail}. Risk-reducing sells still "
+            "work — /resume to trade again.", "control")
         self.record_activity()
         return result
 
@@ -199,7 +212,8 @@ class OperatorControls:
         self.control_state.paused = False
         self.control_state.killed = False
         self._validator.resume_kill_switch(operator)
-        self._notifier.notify(f"resumed by {operator}", "control")
+        self._notifier.notify(f"Trading resumed by {operator}: new buys allowed again.",
+                              "control")
         self.record_activity()
 
     def flatten(self, *, operator: str = "operator") -> dict[str, Any]:
@@ -219,12 +233,16 @@ class OperatorControls:
         dropped = self._execution.cancel_pending_entries()
         abandoned = self._abandon_pending(f"operator {priority}")
         exited = self._exit_all(priority, f"operator {priority}")
-        self._notifier.notify(
-            f"{priority} by {operator}: {len(cancelled_cycles)} cycles cancelled, "
-            f"{cancelled['buffered']} buffered triggers dropped, "
-            f"{cancelled_orders} entry orders cancelled, "
-            f"{len(abandoned)} decisions abandoned, {len(dropped)} entries dropped, "
-            f"{len(exited)} positions exited", "control")
+        headline = (f"Kill switch activated by {operator}" if priority == "kill"
+                    else f"Flatten started by {operator}")
+        parts = [f"{len(cancelled_cycles)} research cycle(s) stopped"]
+        if cancelled["buffered"]:
+            parts.append(f"{cancelled['buffered']} queued trigger(s) dropped")
+        parts += [f"{cancelled_orders} open buy order(s) cancelled",
+                  f"{len(abandoned)} pending decision(s) abandoned",
+                  f"{len(dropped)} queued entry(s) dropped",
+                  f"{len(exited)} position(s) with sell orders placed"]
+        self._notifier.notify(f"{headline}: " + ", ".join(parts), "control")
         self.record_activity()
         return {"cancelled_cycles": cancelled_cycles, "buffered_dropped": cancelled["buffered"],
                 "cancelled_orders": cancelled_orders, "abandoned": abandoned,
@@ -251,8 +269,8 @@ class OperatorControls:
         snap = self._portfolio.snapshot()
         if snap is None:
             self._notifier.notify(
-                f"{priority}: no portfolio snapshot — positions could not be "
-                "enumerated; flatten/exit NOT completed", "alert")
+                "Flatten incomplete: no portfolio data, so positions could not be "
+                "listed or sold. Check the broker connection and retry.", "alert")
             return []
         tickers = [p.ticker for p in snap.positions if p.quantity > 0]
         if self.bracket_tickers is not None:
@@ -291,12 +309,12 @@ class OperatorControls:
         failed = len(exited) - len(outcomes)
         if failed:
             self._notifier.notify(
-                f"{priority}: {failed} exit order(s) were rejected/abandoned by the "
-                "broker, not counted as exited", "alert")
+                f"Flatten: {failed} sell order(s) were rejected by the broker — "
+                "those positions may still be open.", "alert")
         if skipped:
             self._notifier.notify(
-                f"{priority}: {len(skipped)} position(s) already have a reliable exit "
-                f"in flight ({', '.join(skipped)}) — not re-exited", "alert")
+                f"Flatten: {len(skipped)} position(s) already had a sell in progress "
+                f"({', '.join(skipped)}) — not sold twice.", "alert")
         return outcomes
 
     # -- liveness (§13) -------------------------------------------------------------
@@ -319,6 +337,7 @@ class OperatorControls:
         if idle_minutes >= self._liveness_minutes and not self._liveness_alerted:
             self._liveness_alerted = True
             self._notifier.notify(
-                f"liveness: no cycle/ping/risk evaluation for {idle_minutes:.0f} min", "alert")
+                f"No trading activity for {idle_minutes:.0f} min during market "
+                "hours — the bot may be stuck.", "alert")
             return True
         return False

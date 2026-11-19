@@ -99,6 +99,10 @@ class FakeBroker:
         return Quote(ticker=ticker, price=self._prices[ticker], volume=1_000_000.0,
                      timestamp=now_utc(), quote_type="synthetic")
 
+    def get_quotes(self, tickers: list[str]) -> list[Quote]:
+        self._require_up()
+        return [self.get_quote(t) for t in tickers if t in self._prices]
+
     def set_instrument(self, ticker: str, **fields) -> None:
         """Override eligibility facts for a ticker (type, market_cap, sec_status,
         suspended, lot_size). Unset fields default to an eligible large-cap stock."""

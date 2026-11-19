@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from dataclasses import replace
 from datetime import timedelta, timezone
 from types import SimpleNamespace
 
@@ -21,8 +22,8 @@ from helpers import (DAY, HALF_DAY, Clock, add_news, analyst_report, config_with
                      critic_report, fake_session, pm_report, session_bars, store)
 from moomoo_bot.baskets import BasketManager
 from moomoo_bot.broker.fake import FakeBroker
-from moomoo_bot.broker.types import BrokerError, OrderRequest
-from moomoo_bot.calendar import MarketCalendar
+from moomoo_bot.broker.types import BrokerError, OrderRequest, ScreenRow
+from moomoo_bot.calendar import MarketCalendar, SessionInfo
 from moomoo_bot.clock import et_date, to_utc_iso
 from moomoo_bot.config import ConfigManager
 from moomoo_bot.feeds import FeedItem
@@ -190,6 +191,12 @@ def test_bar_boundary_utc_input_is_converted_to_et():
     assert bar_boundary(now, CALENDAR, 15) == DAY.replace(hour=10, minute=0)
 
 
+def test_bar_boundary_ignores_broker_after_hours_state():
+    c = MarketCalendar(lambda d: SessionInfo(d, is_open=False, source="broker"))
+    after_close = DAY.replace(hour=16, minute=30)
+    assert bar_boundary(after_close, c, 15) == DAY.replace(hour=16, minute=0)
+
+
 # -- lifecycle ------------------------------------------------------------------
 
 
@@ -204,13 +211,13 @@ def test_start_refuses_without_a_pinned_paper_account(env):
 def test_start_connects_reconciles_and_backfills(env):
     rt = env.runtime
     out = rt.start()
-    assert out["paper_acc_id"] == 5830191
+    assert out["paper_acc_id"] == 5827152
     assert set(out["recovery"]) >= {"matched", "ambiguous"}
     assert rt.started and rt.execution.ready
     assert sum(out["backfill"].values()) > 0
     bars = env.store.query(type="bar", subject="NVDA", limit=1000)
     assert bars and all(b.payload["completed"] for b in bars)
-    assert any("5830191" in m for m in rt.notifier.sent)
+    assert any("5827152" in m for m in rt.notifier.sent)
 
 
 def test_restart_recovers_before_any_submission(env):
@@ -267,7 +274,7 @@ def test_gateway_drop_after_a_good_refresh_marks_state_stale(env):
     assert report["state_fresh"] is False
     assert rt.portfolio.entries_allowed() is False
     assert env.fake.submit_count == 0
-    assert any("no-new-entries" in a for a in env.alerts)
+    assert any("New buys blocked" in a for a in env.alerts)
 
 
 def test_tick_order_runs_risk_before_cycles_and_orders(env):
@@ -299,6 +306,8 @@ def test_tick_order_runs_risk_before_cycles_and_orders(env):
     rt.tick()
     assert seen.index("risk") < seen.index("orders")
     assert seen.index("bar_close") < seen.index("run_cycles")
+    # feed interpretation blocks on LLM agents; bar writes must not queue behind it
+    assert seen.index("bar_close") < seen.index("poll_feeds")
 
 
 def test_daily_features_written_only_at_the_closing_bar(env):
@@ -342,7 +351,7 @@ def test_feed_item_processed_once_and_not_again_after_restart(env):
     rt = make_runtime(env, connectors={"news": feed})
     rt.start()
     first = rt.poll_feeds()
-    assert first == {"appended": 1, "processed": 1, "interpreted": 1}
+    assert first == {"appended": 1, "processed": 1, "interpreted": 1, "deferred": 0}
     item = env.store.query(type="feed_item", limit=10)[0]
     assert env.store.latest("extraction", subject=item.id) is not None
     assert env.store.latest("interpretation", subject=item.id) is not None
@@ -351,7 +360,8 @@ def test_feed_item_processed_once_and_not_again_after_restart(env):
     restarted = make_runtime(env, connectors={"news": feed})
     restarted.start()
     env.clock.advance(minutes=5)
-    assert restarted.poll_feeds() == {"appended": 0, "processed": 0, "interpreted": 0}
+    assert restarted.poll_feeds() == {"appended": 0, "processed": 0, "interpreted": 0,
+                                      "deferred": 0}
     assert len(env.store.query(type="extraction", subject=item.id, limit=100)) == 1
 
 
@@ -367,6 +377,57 @@ def test_feed_poll_cadence_is_config_driven(env):
     env.clock.advance(seconds=31)
     rt.tick()
     assert feed.fetches == 2
+
+
+def test_feed_interpretation_is_bounded_per_tick(env):
+    feed = StubFeed([news_item(env.clock),
+                     news_item(env.clock, title="NVDA raises full-year guidance")])
+    rt = make_runtime(env, config=config_with(universe__tickers=TICKERS,
+                                              runtime__feed_interpret_seconds=0),
+                      connectors={"news": feed})
+    rt.start()
+    report = rt.poll_feeds()
+    assert report["appended"] == 2
+    assert report["processed"] == 0 and report["deferred"] == 2
+    assert rt.poll_feeds()["deferred"] == 2  # still pending, drained by later ticks
+
+
+def test_feed_backlog_interpreted_newest_first(env):
+    old = replace(news_item(env.clock, title="NVDA old coverage"),
+                  effective_at=env.clock() - timedelta(days=2))
+    fresh = news_item(env.clock, title="NVDA raises full-year guidance")
+    rt = make_runtime(env, connectors={"news": StubFeed([old, fresh])})
+    rt.start()
+    assert rt.poll_feeds()["processed"] == 2
+    interps = list(reversed(env.store.query(type="interpretation", limit=10)))
+    first_source = next(l["id"] for l in interps[0].links if l["rel"] == "source")
+    assert env.store.get(first_source).payload["title"] == "NVDA raises full-year guidance"
+
+
+def test_feed_candidate_window_keeps_the_freshest_items(env):
+    # RSS feeds arrive newest-first; with 5 fresh items and a 3-item window a
+    # recorded_at window would keep the three OLDEST appended items.
+    items = [replace(news_item(env.clock, title=f"NVDA item {i}"),
+                     effective_at=env.clock() - timedelta(hours=i))
+             for i in range(5)]
+    rt = make_runtime(env, config=config_with(universe__tickers=TICKERS,
+                                              runtime__feed_scan_limit=3),
+                      connectors={"news": StubFeed(items)})
+    rt.start()
+    assert rt.poll_feeds()["processed"] == 3
+    interps = list(reversed(env.store.query(type="interpretation", limit=10)))
+    sources = [next(l["id"] for l in r.links if l["rel"] == "source") for r in interps]
+    titles = {env.store.get(s).payload["title"] for s in sources}
+    assert titles == {"NVDA item 0", "NVDA item 1", "NVDA item 2"}
+
+
+def test_agent_waits_keep_the_quote_snapshot_fresh(env):
+    rt = env.runtime
+    rt.start()
+    env.clock.advance(seconds=120)  # a long agent wait: the tick's refresh ages out
+    assert rt.portfolio.is_fresh() is False
+    rt.client.dispatch("analyst", "analyze", {}, timeout=5)
+    assert rt.portfolio.is_fresh() is True
 
 
 # -- market data ----------------------------------------------------------------
@@ -418,6 +479,17 @@ def test_entry_gate_refuses_an_unconfirmed_rank(env):
     transition = env.store.query(type="decision_transition", subject=decisions[0].id, limit=20)[0]
     assert "consecutive" in transition.payload["reason"]
     assert env.fake.submit_count == 0
+
+
+def test_cycle_budget_stops_after_the_first_cycle(env):
+    cfg = config_with(universe__tickers=TICKERS, runtime__cycles_budget_seconds=0)
+    rt = make_runtime(env, config=cfg)
+    rt.start()
+    for ticker in ("NVDA", "AMD"):
+        rt.triggers.request_cycle(ticker, {"kind": "interpretation"})
+    ran = rt.run_cycles()
+    assert len(ran) == 1  # the budget is spent: quotes refresh, the next tick resumes
+    assert len(rt.triggers._queued) == 1
 
 
 def test_pause_blocks_entries_but_never_a_risk_exit(env):
@@ -568,7 +640,7 @@ def test_digest_emitted_once_after_friday_close_and_survives_restart(env):
     text = (env.tmp_path / "digests" / "digest-2026-11-20.txt").read_text(encoding="utf-8")
     assert "Weekly digest" in text and "upper bound on edge" in text
     assert env.store.latest("digest", subject="2026-11-20") is not None
-    assert any(s.startswith("[digest]") for s in rt.notifier.sent)
+    assert any(s.startswith("[DIGEST]") for s in rt.notifier.sent)
     assert rt.maybe_emit_digest() is None  # same process, same date
     restarted = friday_runtime(env)
     assert restarted.maybe_emit_digest() is None  # durable across restarts
@@ -676,8 +748,8 @@ def test_operator_commands_drive_controls_through_telegram(env):
     stub.pending = [("pause", "bogus"), ("wat", "")]
     assert rt.tick()["operator_commands"] == []
     assert not rt.control_state.paused
-    assert any("usage: /pause" in s for s in rt.notifier.sent)
-    assert any("unknown command /wat" in s for s in rt.notifier.sent)
+    assert any("Usage: /pause" in s for s in rt.notifier.sent)
+    assert any("Unknown command /wat" in s for s in rt.notifier.sent)
 
 
 def test_operator_kill_works_while_the_gateway_is_down(env):
@@ -936,3 +1008,69 @@ def test_bracket_tickers_hook_is_wired_only_in_probability_mode(tmp_path, monkey
     assert callable(hook)
     penv.runtime.brackets.tracked_tickers = lambda: ["NVDA"]
     assert hook() == ["NVDA"]
+
+
+# -- universe discovery -------------------------------------------------------------
+
+
+def test_discovery_rewrites_baskets_and_adopts_names(env):
+    rows = [ScreenRow("AAPL", turnover_usd=9e9, range_pct=1.2),
+            ScreenRow("XYZ", turnover_usd=8e9, range_pct=3.5),
+            ScreenRow("NVDA", turnover_usd=7e9, range_pct=3.0),
+            ScreenRow("KO", turnover_usd=6e9, range_pct=0.8)]
+    cfg = config_with(universe__tickers=TICKERS, discovery__active_names=3,
+                      discovery__min_candidates=3)
+    rt = make_runtime(env, config=cfg, screener=lambda **kw: rows)
+
+    out = rt.tick()["discovery"]
+    assert out["active"] == ["AAPL", "NVDA", "XYZ"]
+    assert out["rewrote"] is True
+    baskets = env.baskets.current().baskets
+    assert list(baskets["low_vol"]) == ["AAPL"]
+    assert list(baskets["high_vol"]) == ["NVDA", "XYZ"]
+    assert list(baskets["broad_etf"]) == ["SPY"]        # fixed basket untouched
+    assert {"AAPL", "XYZ"} <= set(rt.tickers)            # hot-adopted this tick
+    assert {"AAPL", "XYZ"} <= set(rt.portfolio._tickers)
+    assert env.store.latest("discovery_snapshot", DAY.date().isoformat()) is not None
+    assert any("Daily stock scan for 2026-11-16" in m for m in rt.notifier.sent)
+    assert rt.maybe_discover(now=env.clock()) is None    # once per trading day
+
+
+def test_discovery_keeps_the_universe_when_the_screen_is_too_thin(env):
+    before = env.baskets.current().baskets
+    cfg = config_with(universe__tickers=TICKERS, discovery__min_candidates=5)
+    rt = make_runtime(env, config=cfg,
+                      screener=lambda **kw: [ScreenRow("AAPL", turnover_usd=9e9)])
+    out = rt.maybe_discover(now=env.clock())
+    assert "error" in out
+    assert env.baskets.current().baskets == before
+    assert any("Daily stock scan failed" in a for a in env.alerts)
+
+
+def test_build_live_wires_the_configured_rate_limits(tmp_path, monkeypatch):
+    import moomoo_bot.runtime as runtime_mod
+
+    captured = {}
+
+    class RecordingSession:
+        def __init__(self, transport, *, rate_limiter, backoff_seconds=None):
+            captured["limiter"] = rate_limiter
+            captured["backoff"] = backoff_seconds
+
+    class NoSecrets:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get(self, key, default=None):
+            return default
+
+    monkeypatch.setattr(runtime_mod, "BrokerSession", RecordingSession)
+    monkeypatch.setattr(runtime_mod, "build_transport", lambda cfg, secrets: None)
+    monkeypatch.setattr(runtime_mod, "Secrets", NoSecrets)
+
+    runtime_mod.build_live(store_path=tmp_path / "live.sqlite3")
+    cfg = ConfigManager().current()
+    limiter = captured["limiter"]
+    assert limiter._limits["quote"][0] == int(cfg.get("broker.rate_limits.quote_calls_per_30s"))
+    assert limiter._limits["order"][0] == int(cfg.get("broker.rate_limits.order_calls_per_30s"))
+    assert captured["backoff"] == cfg.get("broker.reconnect_backoff_seconds")

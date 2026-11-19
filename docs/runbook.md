@@ -1,9 +1,12 @@
 # Operator runbook — MooMoo probability and legacy paper runtime
 
-Paper only. The current transport is pinned to
-`broker.paper_acc_id: 5830191`, the challenge account, and uses Qoder's MooMoo
-MCP proxy rather than a local OpenD gateway. Broker positions and fills are the
-authority. There is no real-money trading path.
+Paper only. Every order goes to the single account pinned in
+`broker.paper_acc_id` — currently `5827152` ("US Margin Account [Paper
+Trading]", the generic test book; switched 2026-11-18). The competition book on
+the current login is `5829978` ("Moomoo x Qoder AI Paper Trading Agent
+Challenge") — restore that pin before the contest. The transport fails closed on
+any other account and uses Qoder's MooMoo MCP proxy, not a local OpenD gateway.
+Broker positions and fills are the authority. There is no real-money trading path.
 
 See the [README pipeline](../README.md#pipeline-flowchart) for the program flow
 and [current implementation limits](../README.md#current-limitations-versus-the-prd)
@@ -18,7 +21,8 @@ before treating a PRD requirement as an operational guarantee.
 2. Run the offline suite with `uv sync` and `uv run pytest`.
 3. On first setup only, copy `config/secrets.example.yaml` to
    `config/secrets.yaml`; never overwrite existing credentials. Configure
-   `qoder_cloud.api_key` and `workspace_id`, authorize the MooMoo connector, and
+   `qoder_cloud.api_key` (Qoder personal access token for MCP and QCA), authorize
+   the MooMoo connector, and
    make the required QCA roles available, including `probability_forecaster`
    before probability operation.
 4. Configure Telegram notifications and verify operator access before unattended
@@ -26,8 +30,9 @@ before treating a PRD requirement as an operational guarantee.
    `alpaca.api_key_id` / `api_secret_key` are for news, not trading.
 5. Review [original broker findings](gate-findings.md),
    [v2 broker findings](gate-findings-v2.md), and
-   [horizon findings](horizon-findings-v2.md). Their checked-in pending/empty
-   results are historical snapshots, not proof of today's account or OAuth state.
+   [horizon findings](horizon-findings-v2.md). Original gates have measured pass/fail
+   results; v2 gates remain pending and the horizon report has no measured windows.
+   These are historical snapshots, not proof of today's account or OAuth state.
 
 **Both probes can place/cancel paper orders and attempt to flatten probe fills.**
 Schedule them deliberately, without racing an active bot on the same account:
@@ -105,22 +110,29 @@ lock after a crash; do not delete it as a recovery shortcut.
 
 A full probability-mode tick processes:
 
-1. Telegram commands and portfolio refresh.
-2. Feeds, interpretation, and event triggers.
-3. Scheduled reviews if enabled, deterministic risk evaluation, and managed exits.
+1. Telegram commands, portfolio refresh, universe synchronization, and daily
+   discovery when due; gap checks and completed-bar boundary detection.
+2. Feeds, bounded interpretation, and event triggers.
+3. Scheduled/horizon reviews if enabled, deterministic risk evaluation, and
+   managed exits.
 4. Any new completed-bar boundary: bar storage, correlation, leaderboard,
    pending forecast labels/refits, then candidate forecasts, policy, and entries.
 5. Enabled advisory cycles, execution drain/order polling, queued market-on-open
    exits, digest delivery, and liveness checks.
 
+Legacy mode runs bar-close work before feed interpretation; probability mode
+still defers it until after risk/managed exits. Research cycles and feed
+interpretation have per-tick time budgets, and the QCA client checks quote
+freshness before agent attempts. These checks do not interrupt an in-flight call.
+
 Full ticks default to 15 seconds. In probability mode the runtime also polls the
 managed watcher between full ticks, using a one-second requested cadence.
 **This is one synchronous work loop inside asyncio, not an independent exit
 service.** Long feed, agent, and broker calls can delay the next watcher poll.
-The quote limiter further raises the effective interval; with three open
-brackets and 30 quote calls per 30 seconds, the manager computes four seconds
-before other latency. Risk/managed exits run before new bar-close forecasting,
-but that ordering is not a continuous-protection guarantee.
+With three open brackets and 30 market-data calls per 30 seconds, the manager
+computes four seconds before other latency or contention from other reads sharing
+the quota. Risk/managed exits run before new bar-close forecasting, but that
+ordering is not a continuous-protection guarantee.
 
 ## Stop safely
 
@@ -198,6 +210,10 @@ runner returns before creating held-only monitoring forecasts on that bar.
 - **Gateway outage:** broker reads fail closed and reconnect uses backoff. Check
   pending exits and positions after reachability returns; no broker-side stop is
   assumed during the outage.
+- **Market-data quota:** upstream's 2026-11-18 observation established a shared
+  30-calls/30-seconds budget for quotes, klines, order books, and snapshots.
+  A broker `-11` response halves the joint limit and starts a cooldown; read
+  retries are bounded. Order submissions are never automatically retried.
 - **Unknown order/leg:** inspect the write-ahead intent, client ID, broker order ID,
   status, and actual position. Restart recovery matches these before attempting
   further action; ambiguity remains an entry block and may require operator

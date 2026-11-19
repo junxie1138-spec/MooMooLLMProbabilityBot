@@ -62,9 +62,8 @@ KNOBS: dict[str, list[tuple[str, dict[str, object]]]] = {
           "leaderboard.momentum.vwap_distance_weight": 0.0}),
     ],
     "weights": [
-        ("high_vol weights: conformity 0.25 -> 0.35, news 0.45 -> 0.35",
-         {"leaderboard.weights.high_vol": {"conformity": 0.35, "news": 0.35,
-                                           "momentum": 0.30}}),
+        ("high_vol weights: conformity 0.455 -> 0.55, momentum 0.545 -> 0.45",
+         {"leaderboard.weights.high_vol": {"conformity": 0.55, "momentum": 0.45}}),
     ],
 }
 

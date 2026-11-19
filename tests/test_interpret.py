@@ -112,6 +112,17 @@ def test_short_item_whole_with_links_and_hints(env):
     assert ledger.day_spent == 100
 
 
+def test_keepalive_runs_before_every_attempt():
+    transport = ScriptedTransport(fail_times=1)
+    ledger = BudgetLedger(make_config())
+    refreshes = []
+    client = QcaClient(transport, ledger, retries=2,
+                       keepalive=lambda: refreshes.append(1))
+    client.dispatch("analyst", "analyze", {}, timeout=5)
+    assert len(refreshes) == 2  # first attempt plus the retry
+    assert len(transport.calls) == 2
+
+
 def test_unadmitted_item_never_interpreted(env):
     store, config, laya, transport, worker, _ = env
     # entity match but no keyword and low-reliability source -> gate failure

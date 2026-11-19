@@ -27,6 +27,8 @@ from .types import (
     OrderStatus,
     Position,
     Quote,
+    RateLimitError,
+    ScreenRow,
 )
 
 log = logging.getLogger(__name__)
@@ -90,6 +92,24 @@ def _opt_num(value) -> float | None:
         return None
 
 
+def _scaled(value: float | None, factor: float = 1000.0) -> float | None:
+    """Screener factor values are pre-scaled integers (×1e3 unless documented)."""
+    return None if value is None else value / factor
+
+
+def _screen_value(result) -> float | None:
+    """Each result wraps one typed node (e.g. simple_property_result) whose raw
+    integer lives in `.res.ival`; the shape was verified live 2026-11-18."""
+    if not isinstance(result, dict):
+        return _opt_num(result)
+    res = result.get("res")
+    if not isinstance(res, dict):
+        node = next((v for v in result.values()
+                     if isinstance(v, dict) and isinstance(v.get("res"), dict)), None)
+        res = node.get("res") if node else None
+    return _opt_num(res.get("ival")) if isinstance(res, dict) else None
+
+
 def _instrument_type(row: dict) -> str:
     """The snapshot's *_valid flags say what the symbol IS. Order matters: a
     contract row is an option before it is anything else, and a fund row is an
@@ -119,7 +139,10 @@ class MoomooMCPClient:
         body = self._mcp.call(tool, args or {})
         ret = body.get("ret_code")
         if ret not in (None, 0):
-            raise BrokerError(f"{tool}: ret_code={ret} {body.get('ret_msg', '')}".strip())
+            message = f"{tool}: ret_code={ret} {body.get('ret_msg', '')}".strip()
+            if ret == -11:
+                raise RateLimitError(message)
+            raise BrokerError(message)
         if body.get("s") not in (None, "ok"):
             raise BrokerError(f"{tool}: status={body.get('s')}")
         return body.get("data") or {}
@@ -187,6 +210,29 @@ class MoomooMCPClient:
             quote_type="unknown",  # gate 1/5 determine real-time vs delayed
         )
 
+    def get_quotes(self, tickers: list[str]) -> list[Quote]:
+        """One batch call (up to 400 symbols) — per-symbol calls burn the broker's
+        quote quota after ~4 new symbols in a window (observed live 2026-11-17)."""
+        if not tickers:
+            return []
+        data = self._call("quote_stock_quote",
+                          {"code_list": [_us_code(t) for t in tickers]})
+        out: list[Quote] = []
+        for row in data.get("quote_list") or []:
+            ticker = _plain_ticker(str(row.get("code") or ""))
+            ts_ms = _opt_num(row.get("data_time"))
+            price = _opt_num(row.get("last_price"))
+            if not ticker or not ts_ms or price is None:
+                continue
+            out.append(Quote(
+                ticker=ticker,
+                price=price,
+                volume=_num(row.get("volume")),
+                timestamp=datetime.fromtimestamp(ts_ms / 1000.0, tz=UTC),
+                quote_type="unknown",
+            ))
+        return out
+
     def get_instrument_info(self, tickers: list[str]) -> list[InstrumentInfo]:
         """Competition eligibility facts: market cap, security status, type.
 
@@ -215,6 +261,73 @@ class MoomooMCPClient:
             ))
         return out
 
+    # -- universe discovery ------------------------------------------------------
+
+    TURNOVER_DAYS = 5
+    RANGE_DAYS = 20
+
+    def screen_us_stocks(self, *, min_price: float, min_market_cap: float,
+                         min_turnover_usd: float, limit: int = 300) -> list[ScreenRow]:
+        """One whole-market US screen, largest caps first. The competition
+        floors are enforced by the screener itself; the local per-bar gate
+        still re-checks every selected name against live instrument facts.
+
+        Cumulative fields are WINDOW TOTALS on this backend (`period_average`
+        is ignored — verified live 2026-11-18): dollar volume is a 5-session
+        sum, range is the 20-session high-low range. Both are converted here.
+        """
+        args = {
+            "screen_queries": [
+                {"simple_field_query": {"simple_field": 1, "screen_value_list": [2]}},
+                {"simple_property_query": {
+                    "property": {"name": 2201},
+                    "lower": {"value": int(min_price * 1000), "includes": True}}},
+                {"simple_property_query": {
+                    "property": {"name": 2301},
+                    "lower": {"value": int(min_market_cap * 1000), "includes": True}}},
+                {"cumulative_property_query": {
+                    "property": {"name": 3105, "days": self.TURNOVER_DAYS,
+                                 "period_average": True},
+                    "lower": {"value": int(min_turnover_usd * self.TURNOVER_DAYS * 1000),
+                              "includes": True}}},
+            ],
+            "retrieve_queries": [
+                {"basic_property": {"name": 1101}},
+                {"simple_property": {"name": 2201}},
+                {"simple_property": {"name": 2301}},
+                {"cumulative_property": {"name": 3105, "days": self.TURNOVER_DAYS,
+                                         "period_average": True}},
+                {"cumulative_property": {"name": 3103, "days": self.RANGE_DAYS,
+                                         "period_average": True}},
+            ],
+            "sort": {"direction": 2, "simple_property": {"name": 2301}},
+            "limit": max(1, min(int(limit), 300)),
+        }
+        body = self._mcp.call("quote_stock_screen", args)
+        ret = body.get("ret_code")
+        if ret not in (None, 0):
+            message = f"quote_stock_screen: ret_code={ret} {body.get('ret_msg', '')}".strip()
+            if ret == -11:
+                raise RateLimitError(message)
+            raise BrokerError(message)
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        rows = data.get("items") or data.get("stock_list") or data.get("list") or []
+        out: list[ScreenRow] = []
+        for row in rows:
+            ticker = _plain_ticker(str(_pick(row, "code", "symbol", "stock_symbol") or ""))
+            if not ticker:
+                continue
+            values = [_screen_value(result) for result in row.get("results") or []]
+            values += [None] * (5 - len(values))
+            out.append(ScreenRow(
+                ticker=ticker,
+                price=_scaled(values[1]),
+                market_cap=_scaled(values[2]),
+                turnover_usd=_scaled(values[3], 1000.0 * self.TURNOVER_DAYS),
+                range_pct=_scaled(values[4]),
+            ))
+        return out
+
     # -- intraday bars (plan P1) --------------------------------------------------
 
     KLINE_15M = 7
@@ -228,7 +341,7 @@ class MoomooMCPClient:
         by_end: dict[datetime, Bar] = {}
         for row in rows:
             ts_ms = _opt_num(row.get("time_key"))
-            close = _opt_num(row.get("close_price"))
+            close = _num(_pick(row, "close_price", "close"), None)
             if not ts_ms or close is None or close <= 0:
                 log.warning("kline row for %s missing time_key/close — skipped", ticker)
                 continue
@@ -237,9 +350,9 @@ class MoomooMCPClient:
                 ticker=ticker,
                 start=end - timedelta(minutes=self.BAR_MINUTES),
                 end=end,
-                open=_num(row.get("open_price"), close),
-                high=_num(row.get("high_price"), close),
-                low=_num(row.get("low_price"), close),
+                open=_num(_pick(row, "open_price", "open"), close),
+                high=_num(_pick(row, "high_price", "high"), close),
+                low=_num(_pick(row, "low_price", "low"), close),
                 close=close,
                 volume=_num(row.get("volume")),
                 turnover=_num(row.get("turnover")),

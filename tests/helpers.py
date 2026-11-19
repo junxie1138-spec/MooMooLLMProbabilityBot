@@ -94,7 +94,7 @@ def session_bars(ticker: str, day: datetime = DAY, *, start: float = 100.0,
 def fake_session(fake: FakeBroker | None = None, **kw) -> tuple[BrokerSession, FakeBroker]:
     fake = fake or FakeBroker()
     limits = kw.pop("rate_limiter", None) or RateLimiter(
-        {"order": (10_000, 30.0), "quote": (10_000, 30.0), "kline": (10_000, 30.0)})
+        {"order": (10_000, 30.0), "quote": (10_000, 30.0)})
     session = BrokerSession(fake, rate_limiter=limits, sleep=lambda _: None, **kw)
     session.connect()
     return session, fake

@@ -242,7 +242,7 @@ def test_gateway_loss_mid_submit_unknown_blocks_entries(env):
     assert engine.drain() == ["unknown"]
     assert current_state(store, did) == "unknown"
     assert "NVDA" in engine.blocked_tickers
-    assert alerts and "unknown" in alerts[0]
+    assert alerts and "status unclear" in alerts[0]
     # entries for the ticker are blocked; the order is never blindly resubmitted
     did2 = make_approved(store, config, clock)
     engine.queue_decision(did2)
@@ -615,7 +615,7 @@ def test_unwired_anomaly_hook_keeps_the_alert_path(env):
     engine.queue_decision(did)
     _lose_gateway(fake)
     assert engine.drain() == ["unknown"]
-    assert alerts and "unknown" in alerts[0]
+    assert alerts and "status unclear" in alerts[0]
 
 
 def test_duplicate_with_unfindable_prior_order_reports_anomaly(env, monkeypatch):

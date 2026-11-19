@@ -20,7 +20,7 @@ Legacy modes remain separate migration regressions:
             Scenario-defined synthetic bars; in-memory store; never a broker.
   preflight read-only MCP check of the pinned paper account. Never orders.
   paper     real MCP paper book, real clock/quotes/cash/positions/fills. Needs
-            an explicit --max-orders bound. Account 5828025 only.
+            an explicit --max-orders bound. Only the HARNESS_ACCOUNT book.
 
 Limitations: scripted agents demonstrate mechanics, not model judgment; running
 historical articles against today's paper market is a runtime test, not a
@@ -74,12 +74,13 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 REPORT_DIR = Path(__file__).resolve().parent / "reports"
 SCENARIOS_PATH = Path(__file__).resolve().parent / "scenarios.yaml"
 
-# The only book this harness may touch: "US Margin Account [Paper Trading]",
-# account_type 1, market 100 (verified read-only 2026-11-18). Production stays
-# on the competition book; that pin lives in config/config.yaml and is not edited.
-HARNESS_ACCOUNT = "5828025"
+# The only book this harness may touch. It follows the current OAuth login's
+# US paper test book (verified read-only 2026-11-18, flat). To move back to the
+# other login's test book, set this to "5828025" and rerun the harness tests;
+# both are US margin paper accounts (type 1, market 100).
+HARNESS_ACCOUNT = "5827152"
 HARNESS_MARKET = 100
-COMPETITION_ACCOUNTS = frozenset({"5830191"})
+COMPETITION_ACCOUNTS = frozenset({"5830191", "5829978"})
 
 OFFICIAL_SOURCES = frozenset({"sec_filing", "earnings_release", "macro_official"})
 # scenario keys that would fake price/cash/time — meaningless in paper mode
@@ -266,6 +267,9 @@ class FaultyTransport:
         fault = self._take("stale_quote", ticker=ticker)
         age = float(fault["age_seconds"]) if fault else 0.0
         return replace(quote, timestamp=self._now() - timedelta(seconds=age))
+
+    def get_quotes(self, tickers: list[str]):
+        return [self.get_quote(t) for t in tickers]
 
     def submit_order(self, req: OrderRequest):
         status = self._inner.submit_order(req)  # the broker really accepted it
@@ -617,7 +621,8 @@ class BarRun:
                                 transport=self.transport,
                                 instruments=scenario.get("instruments"),
                                 start_at=parse_utc(scenario["start_at"]) if scenario.get("start_at") else None,
-                                broker_type=ScenarioReplayBroker)
+                                broker_type=ScenarioReplayBroker,
+                                baskets=scenario.get("baskets"))
         self.events: dict[datetime, list[dict[str, Any]]] = {}
         for event in scenario.get("events") or []:
             at = parse_utc(event["at"])
@@ -631,6 +636,7 @@ class BarRun:
         """Pre-run state: holdings bought at the first bar, and risk observations
         stamped at the first boundary so the risk engine sees them on tick 1."""
         first = self.replay.clock()
+        self.replay.broker.connect()  # seeding fills happen before runtime.start()
         for pos in seed.get("positions") or []:
             self.replay.broker.submit_order(OrderRequest(
                 ticker=str(pos["ticker"]), side="buy", quantity=float(pos["quantity"]),
@@ -1563,7 +1569,7 @@ def main(argv: list[str] | None = None) -> int:
                             ("bars", "legacy leaderboard runtime regression (offline)"),
                             ("probability", "v2 probability runtime acceptance replay (offline)"),
                             ("preflight", "read-only MCP account/quote check; never orders"),
-                            ("paper", "live MCP paper execution on 5828025 (explicit)")):
+                            ("paper", "live MCP paper execution on HARNESS_ACCOUNT (explicit)")):
         p = sub.add_parser(name, help=help_text)
         if name != "preflight":
             p.add_argument("--scenario", help="comma-separated ids; repeats/reorder allowed")
