@@ -72,6 +72,18 @@ class MCPClient:
 
     # -- calls ---------------------------------------------------------------
 
+    def list_tools(self) -> list[dict]:
+        """Tool surface advertised by the server (used by the S2 capability
+        probe to answer schema-level gate questions)."""
+        if not self.is_connected():
+            self.initialize()
+        payload = {"jsonrpc": "2.0", "id": next(self._ids),
+                   "method": "tools/list", "params": {}}
+        _, out = self._post(payload)
+        if out is None or "error" in out:
+            raise BrokerError(f"tools/list failed: {out}")
+        return (out.get("result") or {}).get("tools") or []
+
     def call(self, name: str, arguments: dict | None = None) -> dict:
         if not self.is_connected():
             self.initialize()

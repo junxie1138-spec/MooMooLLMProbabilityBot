@@ -3,6 +3,138 @@
 # Every decision snapshots the effective config (hash + values).
 # Secrets live in config/secrets.yaml — NEVER in this file, never in agent context.
 
+# Probability-assignment order engine (PRD v2 §14). Config only in S1 — the
+# probability path is inert until S8 wires it. engine=probability requires
+# probability.enabled=true; engine=leaderboard requires false (one entry mode).
+strategy:
+  engine: leaderboard                 # leaderboard | probability (v2 migration); hot reload rejects a change — restart to switch
+
+probability:
+  enabled: false
+  bar_minutes: 15
+  history_bars: 370                   # current broker limit until paging is verified
+  bar_max_age_seconds: 1200
+  include_extended_hours: false
+  session_exit_buffer_minutes: 5
+
+  candidates:
+    source: leaderboard               # leaderboard | all
+    top_n: 5                          # per basket
+    include_held: true
+    require_persistence: false
+    max_forecasts_per_bar: 5          # total across baskets
+    basket_priority: [broad_etf, low_vol, high_vol]
+
+  bracket:
+    mode: atr                         # atr only in v2 first release
+    horizon_bars: 4                   # evaluate 2 and 4 in S19 before freeze
+    atr_sessions: 10                  # S3: multi-session regular-session ATR window
+    sl_atr: 1.5
+    reward_risk: 1.5
+    min_sl_bp: 100                    # provisional; must clear measured cost floor
+    max_sl_bp: 300
+    max_cost_r: 0.20
+    geometry_version: equity-atr-v1
+
+  questions:
+    version: equity-v2.0
+    long_bracket: true
+    direction: true
+    return_distribution: false
+    big_move: false
+    setup_quality: false
+    short_bracket: false
+    mean_reversion: false
+    symmetrize: false
+
+  forecaster:
+    agent: probability_forecaster
+    timeout_seconds: 180
+    retries: 2
+    repairs: 1
+    max_concurrent: 2
+    max_requests_per_hour: 40
+    prompt_version: v1
+    model: default
+
+  calibration:
+    min_independent_windows: 60
+    min_effective_days: 20
+    prior_w: 0.5
+    refit_seconds: 900
+    min_new_labels: 20
+    drift_action: base                # base | pause | alert
+    objective: llm_skill              # llm_skill | base_rate
+    min_model_contribution_r: 0.02
+    bootstrap: day_clustered
+    bootstrap_samples: 400
+    rolling_days: 60
+
+  policy:
+    min_edge_r: 0.15
+    direction_margin: 0.03
+    require_base_rates: true
+    require_validated_skill: false    # enable only after effective-day gate
+
+  sizing:
+    risk_per_trade_pct: 0.35
+    confidence_clip: [0.5, 1.5]
+    high_volatility_multiplier: 0.5
+    drawdown_multiplier: 0.5
+    drawdown_throttle_pct: 0.01
+    correlation_method: positive_same_side_rho
+    max_open_brackets: 3
+    max_entries_per_bar: 1
+    max_entries_per_session: 10
+    max_order_legs_per_session: 40
+    max_notional_usd: null            # no arbitrary cap until risk-consistent cap is defined
+
+  costs:
+    entry_bp: 5.5
+    target_exit_bp: 2.0
+    stop_exit_bp: 10.0
+    time_exit_bp: 4.0
+    measured_min_trades: 8
+    refresh_seconds: 300
+
+  labels:
+    same_session_only: true
+    contiguous_only: true
+    exclude_halts: true
+    exclude_missing_bars: true
+    tie_policy: stop_first
+    gap_fill_policy: bar_open
+    adjustment_epoch_required: true
+    exclude_regimes: []               # S3: e.g. [open, close] once auction regimes are excluded
+
+  execution:
+    protection_mode: managed          # managed first; native only after capability gate
+    entry_mode: marketable_limit
+    max_entry_slip_bp: 10
+    managed_exit_interval_seconds: 1
+    stop_exit_slip_bp: 10
+    exit_chase_step_bp: 10
+    exit_chase_max_bp: 150
+    time_stop: true
+    allow_overnight_positions: false
+    native_capability_required: true
+
+  cutover:
+    # Operator decision (Jay, 2026-11-19, PRD §19 #5): legacy leaderboard
+    # positions are NEVER adopted; probability entries in a ticker holding a
+    # legacy position stay blocked until it is flat. Shipped engine stays
+    # leaderboard until the S2 live gates clear; flipping to probability is a
+    # separate operator step that sets all THREE keys: strategy.engine:
+    # probability, probability.enabled: true, orchestrator.research_cycle.enabled:
+    # false (the discretionary research cycle must be off in probability mode).
+    legacy_position: leave_until_flat
+
+orchestrator:
+  research_cycle:
+    # S8: probability mode defaults this off (research_decision/critic disabled);
+    # the flag stays explicit here so re-enabling is a config flip in either mode.
+    enabled: true
+
 market:
   timezone: America/New_York          # all session logic; never a fixed UTC offset
   sessions:

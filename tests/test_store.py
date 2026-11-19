@@ -287,3 +287,146 @@ def test_raw_order_transition_lying_from_state_rejected(store):
     honest = {"from_state": "created", "to_state": "submitted", "actor": "exec", "reason": "r"}
     store.append("order_transition", honest, producer="exec", subject="o1")
     assert store.query(type="order_transition", subject="o1")[0].payload["to_state"] == "submitted"
+
+
+# -- raw trade_transition appends mirror the order/decision enforcement --------
+
+
+def _trade(store, tid="t1", state="opening"):
+    store.append("trade", {"trade_id": tid, "state": state}, producer="exec",
+                 subject=tid, id=tid)
+    return tid
+
+
+def _trade_trans(tid, from_state, to_state):
+    return {"trade_id": tid, "from_state": from_state, "to_state": to_state,
+            "actor": "exec", "reason": "r"}
+
+
+def test_raw_illegal_trade_transition_rejected(store):
+    _trade(store)
+    with pytest.raises(SchemaError):
+        store.append("trade_transition", _trade_trans("t1", "opening", "closed"),
+                     producer="exec", subject="t1")
+    assert store.query(type="trade_transition", subject="t1") == []
+
+
+def test_raw_trade_transition_unknown_states_rejected(store):
+    _trade(store)
+    with pytest.raises(SchemaError):
+        store.append("trade_transition", _trade_trans("t1", "bogus", "open"),
+                     producer="exec", subject="t1")
+    with pytest.raises(SchemaError):
+        store.append("trade_transition", _trade_trans("t1", "opening", "bogus"),
+                     producer="exec", subject="t1")
+    assert store.query(type="trade_transition", subject="t1") == []
+
+
+def test_trade_transition_requires_an_existing_trade(store):
+    with pytest.raises(StoreError):
+        store.append("trade_transition", _trade_trans("t1", "opening", "open"),
+                     producer="exec")
+    store.append("decision", {"initial_state": "proposed"}, producer="o",
+                 subject="d9", id="d9")
+    with pytest.raises(StoreError):
+        store.append("trade_transition", _trade_trans("d9", "opening", "open"),
+                     producer="exec", subject="d9")
+    with pytest.raises(SchemaError):
+        store.append("trade_transition", {"from_state": "opening", "to_state": "open",
+                                          "actor": "a", "reason": "r"}, producer="exec")
+
+
+def test_trade_transition_subject_must_be_the_trade_id(store):
+    _trade(store)
+    with pytest.raises(StoreError):
+        store.append("trade_transition", _trade_trans("t1", "opening", "open"),
+                     producer="exec", subject="other")
+
+
+def test_trade_transition_supersede_rejected(store):
+    _trade(store)
+    first = store.append("trade_transition", _trade_trans("t1", "opening", "open"),
+                         producer="exec", subject="t1")
+    with pytest.raises(StoreError):
+        store.append("trade_transition", _trade_trans("t1", "opening", "cancelled"),
+                     producer="exec", subject="t1", supersedes=first)
+    assert not store.is_superseded(first)
+
+
+def test_raw_trade_transition_valid_chain_materializes(store):
+    _trade(store)  # trade snapshot state: opening
+    store.append("trade_transition", _trade_trans("t1", "opening", "open"),
+                 producer="exec")  # subject defaults to trade_id
+    store.append("trade_transition", _trade_trans("t1", "open", "closing"),
+                 producer="exec", subject="t1")
+    store.append("trade_transition", _trade_trans("t1", "closing", "closed"),
+                 producer="exec", subject="t1")
+    hist = store.history("trade_transition", "t1")
+    assert [r.payload["to_state"] for r in hist] == ["open", "closing", "closed"]
+    with pytest.raises(SchemaError):
+        store.append("trade_transition", _trade_trans("t1", "closed", "opening"),
+                     producer="exec", subject="t1")
+    # a trade snapshot without a state starts from the implicit 'opening'
+    store.append("trade", {"trade_id": "t2"}, producer="exec", subject="t2", id="t2")
+    store.append("trade_transition", _trade_trans("t2", "opening", "open"), producer="exec")
+
+
+def test_raw_trade_transition_missing_fields_rejected(store):
+    _trade(store)
+    for field in ("from_state", "to_state", "actor", "reason"):
+        payload = _trade_trans("t1", "opening", "open")
+        payload[field] = ""
+        with pytest.raises(SchemaError):
+            store.append("trade_transition", payload, producer="exec", subject="t1")
+
+
+def test_raw_trade_transition_lying_from_state_rejected(store):
+    _trade(store)  # current state: opening (from the trade snapshot)
+    with pytest.raises(SchemaError, match="from_state"):
+        store.append("trade_transition", _trade_trans("t1", "open", "closing"),
+                     producer="exec", subject="t1")
+    assert store.query(type="trade_transition", subject="t1") == []
+
+
+def test_first_trade_transition_reads_the_snapshot_state(store):
+    _trade(store, state="open")  # the snapshot already says open: skip is a lie
+    with pytest.raises(SchemaError, match="from_state"):
+        store.append("trade_transition", _trade_trans("t1", "opening", "open"),
+                     producer="exec", subject="t1")
+    store.append("trade_transition", _trade_trans("t1", "open", "closing"),
+                 producer="exec", subject="t1")
+    assert store.latest("trade_transition", "t1").payload["to_state"] == "closing"
+
+
+def test_trade_fallback_state_uses_the_latest_superseding_snapshot(store):
+    store.append("trade", {"trade_id": "t1", "state": "opening"}, producer="exec",
+                 subject="t1", id="t1")
+    store.append("trade", {"trade_id": "t1", "state": "open"}, producer="exec",
+                 subject="t1", supersedes="t1")
+    with pytest.raises(SchemaError, match="from_state"):
+        store.append("trade_transition", _trade_trans("t1", "opening", "open"),
+                     producer="exec", subject="t1")
+    store.append("trade_transition", _trade_trans("t1", "open", "closing"),
+                 producer="exec", subject="t1")
+
+
+def test_trade_payload_requires_a_non_empty_trade_id(store):
+    with pytest.raises(SchemaError):
+        store.append("trade", {"state": "opening"}, producer="exec")
+
+
+def test_trade_record_id_must_equal_trade_id(store):
+    with pytest.raises(StoreError):
+        store.append("trade", {"trade_id": "t1", "state": "opening"},
+                     producer="exec", id="1f6a2c66-uuid")
+    assert store.get("1f6a2c66-uuid") is None
+
+
+def test_trade_record_id_defaults_to_trade_id_and_transitions_resolve(store):
+    rid = store.append("trade", {"trade_id": "t7", "state": "opening"},
+                       producer="exec")
+    assert rid == "t7"
+    assert store.get("t7").subject == "t7"
+    store.append("trade_transition", _trade_trans("t7", "opening", "open"),
+                 producer="exec")
+    assert store.latest("trade_transition", "t7").payload["to_state"] == "open"

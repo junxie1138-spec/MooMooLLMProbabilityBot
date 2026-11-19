@@ -484,3 +484,132 @@ def test_transport_outage_returns_no_commands_and_logs():
     t = TelegramTransport("TOKEN", "42", http_get=broken)
     assert t.poll_commands() == []
     t.send("hello")  # must not raise either
+
+
+# -- QA3 M6: kill/flatten preempt bracket tickers that hold no position yet ---------
+
+def test_kill_preempts_zero_position_resting_entry(env):
+    e = env
+    calls = []
+    author_calls = []
+    orig = e["engine"].author_exit
+
+    def spy(*args, **kwargs):
+        author_calls.append(args)
+        return orig(*args, **kwargs)
+
+    e["engine"].author_exit = spy
+
+    def preempt(ticker, *, reason, priority):
+        calls.append((ticker, reason, priority))
+        return {"ticker": ticker, "reason": reason,
+                "outcomes": [{"trade_id": "t1", "quantity": 0.0}]}  # entry cancelled
+
+    e["controls"].bracket_preempt = preempt
+    e["controls"].bracket_tickers = lambda: ["NVDA"]
+    result = e["controls"].kill()
+    assert calls == [("NVDA", "operator kill", "kill")]  # preempted despite qty 0
+    assert result["exited"] == []
+    assert author_calls == []  # no legacy exit for a zero-position ticker
+
+
+def test_preempt_authored_decision_skips_the_legacy_exit(env):
+    e = env
+    buy(e["engine"], e["store"], e["config"], e["clock"], "NVDA", 100)
+    e["portfolio"].refresh()
+    did = create_decision(e["store"], producer="bracket_manager",
+                          trigger={"kind": "risk", "reason": "close: test"},
+                          config_snapshot=e["config"].as_dict(), evidence_ids=[],
+                          ticker="NVDA", recorded_at=e["clock"]())
+    for state in ("validated", "risk_checked", "approved", "submitted", "accepted",
+                  "filled"):
+        append_transition(e["store"], did, state, actor="bracket_manager",
+                          reason="preempt exit", recorded_at=e["clock"]())
+    calls = []
+    author_calls = []
+    orig = e["engine"].author_exit
+
+    def spy(*args, **kwargs):
+        author_calls.append(args)
+        return orig(*args, **kwargs)
+
+    e["engine"].author_exit = spy
+
+    def preempt(ticker, *, reason, priority):
+        calls.append(ticker)
+        return {"ticker": ticker, "reason": reason,
+                "outcomes": [{"trade_id": "t1", "decision_id": did, "quantity": 100.0}]}
+
+    e["controls"].bracket_preempt = preempt
+    e["controls"].bracket_tickers = lambda: ["NVDA"]
+    result = e["controls"].kill()
+    assert calls == ["NVDA"]  # held position plus tracked ticker, deduped
+    assert result["exited"] == [did]
+    assert author_calls == []  # the preempt already owns this ticker
+    assert not [o for o in e["store"].query(type="order", limit=10000)
+                if o.payload["side"] == "sell"]  # no second order
+
+
+def test_legacy_positions_still_exit_without_bracket_hooks(env):
+    e = env
+    buy(e["engine"], e["store"], e["config"], e["clock"], "NVDA", 100)
+    e["portfolio"].refresh()
+    assert e["controls"].bracket_preempt is None
+    assert e["controls"].bracket_tickers is None
+    result = e["controls"].kill()
+    assert len(result["exited"]) == 1
+    assert not [p for p in e["portfolio"].refresh().positions if p.quantity > 0]
+
+
+# -- QA3-eval F1: wired preempt hooks must still flatten a legacy position -----------
+
+def test_kill_exits_legacy_position_under_wired_preempt_hooks(env):
+    # the shipped probability cutover leaves leaderboard positions with no bracket
+    # trade; kill/flatten must still exit them through the legacy author_exit path
+    e = env
+    buy(e["engine"], e["store"], e["config"], e["clock"], "NVDA", 100)
+    e["portfolio"].refresh()
+    preempt_calls, author_calls = [], []
+    orig = e["engine"].author_exit
+
+    def spy(*args, **kwargs):
+        author_calls.append(args)
+        return orig(*args, **kwargs)
+
+    e["engine"].author_exit = spy
+
+    def preempt(ticker, *, reason, priority):
+        preempt_calls.append((ticker, priority))
+        return {"ticker": ticker, "reason": reason, "outcomes": []}  # no bracket trade
+
+    e["controls"].bracket_preempt = preempt
+    e["controls"].bracket_tickers = lambda: []
+    result = e["controls"].kill()
+    assert preempt_calls == [("NVDA", "kill")]  # preempt consulted first
+    assert len(author_calls) == 1 and author_calls[0][0] == "NVDA"  # legacy fallback ran
+    [did] = result["exited"]
+    assert current_state(e["store"], did) == "filled"
+    assert not [p for p in e["portfolio"].refresh().positions if p.quantity > 0]
+
+
+def test_refused_preempt_never_falls_back_to_the_legacy_exit(env):
+    e = env
+    buy(e["engine"], e["store"], e["config"], e["clock"], "NVDA", 100)
+    e["portfolio"].refresh()
+    author_calls = []
+    orig = e["engine"].author_exit
+
+    def spy(*args, **kwargs):
+        author_calls.append(args)
+        return orig(*args, **kwargs)
+
+    e["engine"].author_exit = spy
+    e["controls"].bracket_preempt = lambda ticker, *, reason, priority: {
+        "ticker": ticker, "reason": reason,
+        "outcomes": [{"trade_id": "t1", "quantity": 0.0, "refused": "unknown_position"}]}
+    e["controls"].bracket_tickers = lambda: []
+    result = e["controls"].kill()
+    assert result["exited"] == []
+    assert author_calls == []  # the refusal block owns the ticker; never re-exited
+    assert next(p.quantity for p in e["portfolio"].refresh().positions
+                if p.ticker == "NVDA") == 100  # untouched

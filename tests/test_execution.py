@@ -101,6 +101,29 @@ def test_write_ahead_intent_then_fill(env):
     assert portfolio.refresh().positions[0].quantity == 10.0
 
 
+LINKAGE_DEFAULTS = {"trade_id": None, "leg": None, "trigger_price": None,
+                    "trigger_basis": None, "protection_mode": None, "reduce_only": False}
+
+
+def test_order_payloads_carry_linkage_keys(env):
+    """§12.3/§13.4: every persisted order record carries the linkage keys."""
+    store, clock, config, fake, session, portfolio, engine, alerts = env
+    did = make_approved(store, config, clock)
+    engine.queue_decision(did)
+    assert engine.drain() == ["filled"]
+    order = store.latest("order", subject=derive_client_order_id(did, 1))
+    assert {k: order.payload[k] for k in LINKAGE_DEFAULTS} == LINKAGE_DEFAULTS
+    # queued market-on-open exits carry the same keys with the same defaults
+    fake.submit_order(OrderRequest(ticker="NVDA", side="buy", quantity=5.0,
+                                   order_type="market", client_order_id="seed"))
+    clock.t = datetime(2026, 11, 16, 3, 0, tzinfo=ET)  # pre-market
+    portfolio.refresh()
+    engine.author_exit("NVDA", 5.0, priority="risk", reason="sustained severity")
+    assert engine.drain() == ["queued_moo"]
+    moo = [r for r in store.query(type="order") if r.payload.get("queued_moo")][0]
+    assert {k: moo.payload[k] for k in LINKAGE_DEFAULTS} == LINKAGE_DEFAULTS
+
+
 def test_only_approved_may_create_orders(env):
     store, clock, config, fake, session, portfolio, engine, alerts = env
     did = create_decision(store, producer="o", trigger={}, config_snapshot=config.as_dict(),

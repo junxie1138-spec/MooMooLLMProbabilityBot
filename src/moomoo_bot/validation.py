@@ -21,7 +21,7 @@ from typing import Any
 from jsonschema import Draft202012Validator, ValidationError
 
 from .calendar import MarketCalendar
-from .clock import now_utc, to_utc_iso
+from .clock import now_utc, parse_utc, to_utc_iso
 from .competition import CompetitionGuard, instrument_eligibility
 from .config import ConfigSnapshot
 from .portfolio import PortfolioState, PortfolioSnapshot
@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 KILL_PROVENANCE = provenance_key("portfolio", "price_drawdown", "kill_switch")
 _PROPOSAL_FIELDS = ("action", "ticker", "target_weight", "thesis", "thesis_evidence_ids",
                     "invalidation", "horizon", "confidence", "cited_evidence_ids",
-                    "reference_price")
+                    "reference_price", "probability_forecast_id")
 
 
 @dataclass
@@ -309,6 +309,17 @@ class ProposalValidator:
         if proposal.action in ("hold", "no-action"):
             return ValidationResult(True)  # caller terminates the decision abandoned
 
+        if (self._config.get("strategy.engine", "leaderboard") == "probability"
+                and proposal.action == "buy"):
+            # Probability mode has one entry path; advisory agents cannot bypass it.
+            if not proposal.probability_forecast_id:
+                return ValidationResult(False, [
+                    "probability entry requires probability_forecast_id"])
+            violations = self._probability_entry_violations(
+                raw, proposal, decision_started_at)
+            if violations:
+                return ValidationResult(False, violations)
+
         cited = list(dict.fromkeys(list(proposal.cited_evidence_ids)
                                    + list(proposal.thesis_evidence_ids)))
         violations = validate_citations(self._store, cited, proposal.ticker,
@@ -387,6 +398,54 @@ class ProposalValidator:
             if order["quantity"] > held:
                 return ValidationResult(False, ["long-only: sell exceeds position"])
         return ValidationResult(True, orders=[order])
+
+    def _probability_entry_violations(self, raw: dict[str, Any], proposal: Proposal,
+                                      decision_started_at: datetime) -> list[str]:
+        """§11 probability-mode buy checks: the forecast is the authority, the
+        weight must equal the deterministic sizing output, and the scope hashes
+        on the proposal must match the stored forecast."""
+        record = self._store.get(str(proposal.probability_forecast_id))
+        if record is None or record.type != "forecast":
+            return ["probability: forecast record not found"]
+        if self._store.is_superseded(record.id):
+            return ["probability: forecast is superseded"]
+        payload = record.payload
+        violations: list[str] = []
+        if payload.get("ticker") != proposal.ticker:
+            violations.append(
+                f"probability: forecast ticker {payload.get('ticker')!r} != "
+                f"proposal ticker {proposal.ticker!r}")
+        if payload.get("action") != "buy":
+            violations.append("probability: forecast action is not buy")
+        trace = payload.get("gate_trace") or []
+        failed = [gate.get("gate") for gate in trace if not gate.get("passed")]
+        if not trace:
+            violations.append("probability: forecast gate trace is empty")
+        elif failed:
+            violations.append(f"probability: forecast gates not passed: {failed}")
+        issues = payload.get("validation_issues") or []
+        if issues:
+            violations.append(
+                f"probability: forecast validation_issues recorded: {issues}")
+        try:
+            as_of = parse_utc(str(payload["as_of"]))
+        except (KeyError, ValueError, TypeError):
+            return violations + ["probability: forecast as_of is invalid"]
+        ttl = float(self._config.get(
+            "probability.forecast_ttl_seconds",
+            self._config.get("execution.decision_ttl_seconds", 1800)))
+        if (decision_started_at - as_of).total_seconds() > ttl:
+            violations.append("probability: forecast outside its TTL")
+        sizing_weight = (payload.get("sizing") or {}).get("target_weight")
+        if sizing_weight is None or abs(
+                float(sizing_weight) - proposal.target_weight) > 1e-9:
+            violations.append(
+                "probability: target_weight was not produced by deterministic sizing")
+        for key in ("geometry_hash", "screen_hash"):
+            if raw.get(key) != payload.get(key):
+                violations.append(
+                    f"probability: {key} on the proposal does not match the forecast")
+        return violations
 
     def _factor_groups_now(self) -> list[FactorGroup]:
         groups = [FactorGroup(name, tuple(members), self._max_factor)

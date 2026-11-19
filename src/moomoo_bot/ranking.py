@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .bars import BarRecorder, bar_record_id
+from .bars import BarRecorder
 from .baskets import BasketManager, BasketSnapshot
 from .broker.types import InstrumentInfo
 from .clock import now_utc, parse_utc, to_utc_iso
@@ -289,9 +289,8 @@ class Leaderboard:
                           and previous.payload.get("bar_end") == row.bar_end else None)
             links = []
             if row.bar_end:
-                bar_id = bar_record_id(row.ticker, parse_utc(row.bar_end),
-                                       self._recorder.autype)
-                if self._store.get(bar_id) is not None:
+                bar_id = self._recorder.record_id(row.ticker, parse_utc(row.bar_end))
+                if bar_id is not None:
                     links.append({"rel": "bar", "id": bar_id})
             self._store.append("leaderboard_snapshot", row.as_dict(), producer=PRODUCER,
                                effective_at=now, recorded_at=now, subject=row.ticker,

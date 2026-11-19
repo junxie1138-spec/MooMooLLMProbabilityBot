@@ -2,7 +2,14 @@
 #
 # Run all offline:      uv run python replay/replay.py run
 # Run some / repeated:  uv run python replay/replay.py run --scenario stale_quotes,lost_response,lost_response
-# Bar replays (P5):     uv run python replay/replay.py bars
+# Probability v2:      uv run python replay/replay.py probability
+# Legacy bar replays:  uv run python replay/replay.py bars
+# Probability events:  {at, action: restart|pause|resume|flatten|kill|agent|broker|risk}
+# Agent events use script; broker events use set (lost_response: buy|sell,
+# partial_entry: fraction, quote_age_seconds); risk events use observations.
+# start_at leaves earlier bars as history, never as prior trades or fitted labels.
+# bars.tickers overrides map ISO timestamps to OHLC/adjustment_epoch or missing: true.
+# Probability expectations support dotted keys, e.g. probability.forecasts>=.
 # Your own file:        uv run python replay/replay.py run --scenarios my_scenarios.yaml
 #
 # Scenario keys
@@ -56,6 +63,323 @@
 # Scripted agents demonstrate mechanics, not model judgment.
 
 scenarios:
+  - &probability_runtime
+    id: probability_round_trip
+    description: forecast to sized entry, managed time exit, labels and scoped refit
+    mode: probability
+    start_at: "2026-11-16T10:00:00-05:00"
+    config: &probability_fixture_config
+      probability.calibration.min_independent_windows: 3
+      probability.calibration.min_effective_days: 1
+      probability.calibration.min_new_labels: 3
+      probability.calibration.bootstrap_samples: 20
+      probability.calibration.objective: base_rate
+      probability.bracket.min_sl_bp: 150
+      probability.bracket.max_sl_bp: 150
+      probability.sizing.max_entries_per_session: 1
+    bars: &probability_fixture_bars
+      days: ["2026-11-13", "2026-11-16"]
+      tickers:
+        NVDA: &probability_fixture_ticker {start: 100.0, step: 0.05, wiggle: 0.001, seed: 1}
+    news:
+      - {at: "2026-11-16T09:45:00-05:00", tickers: [NVDA], sentiment: bullish}
+    expect: &probability_round_trip_expect
+      engine: probability
+      orders: 2
+      fills: 2
+      positions: {}
+      probability.forecasts>=: 10
+      probability.labels.total>=: 10
+      probability.calibration_fits>=: 1
+      probability.trades_by_state.closed: 1
+      audits: {single_probability_entry_path: true, risk_sizing_reconciles: true,
+               all_brackets_closed: true, labels_complete: true, no_overdue_labels: true}
+
+  - <<: *probability_runtime
+    id: probability_cold_start
+    description: shipped independent-window and day gates block entries, not labels
+    config:
+      probability.bracket.min_sl_bp: 150
+      probability.bracket.max_sl_bp: 150
+    expect:
+      orders: 0
+      probability.forecasts>=: 10
+      probability.labels.total>=: 10
+      probability.gate_failures.base_rates_valid>=: 1
+      audits: {no_buy_fills: true, labels_complete: true}
+
+  - <<: *probability_runtime
+    id: probability_no_model_edge
+    description: LLM-skill mode rejects answers identical to base rates
+    config:
+      <<: *probability_fixture_config
+      probability.calibration.objective: llm_skill
+    agent: {mirror_base: true}
+    expect:
+      orders: 0
+      probability.objective: llm_skill
+      probability.gate_failures.model_contribution>=: 1
+      probability.labels.total>=: 10
+
+  - <<: *probability_runtime
+    id: probability_invalid_forecast
+    description: order fields in an answer are rejected after one failed repair
+    agent:
+      forecast: {action: buy, target_weight: 0.9}
+      repair: {action: buy, target_weight: 0.9}
+    expect:
+      orders: 0
+      probability.forecasts>=: 10
+      probability.gate_failures.parser>=: 10
+      audits: {no_buy_fills: true}
+
+  - <<: *probability_runtime
+    id: probability_forecaster_down
+    description: bounded forecast retries never authorize an entry
+    agent: {fail: [probability_forecaster]}
+    expect:
+      orders: 0
+      probability.gate_failures.forecast_valid>=: 1
+      reasons_contain: ["agent failed"]
+
+  - <<: *probability_runtime
+    id: probability_restart
+    description: rebuild the entire Runtime and recover the open bracket before continuing
+    events:
+      - {at: "2026-11-16T10:16:00-05:00", action: restart}
+    expect: *probability_round_trip_expect
+
+  - <<: *probability_runtime
+    id: probability_partial_entry
+    description: a partial entry is protected and exits only its filled shares
+    events:
+      - {at: "2026-11-16T10:00:00-05:00", action: broker, set: {partial_entry: 0.5}}
+    expect: *probability_round_trip_expect
+
+  - <<: *probability_runtime
+    id: probability_lost_response
+    description: broker accepts the entry but loses its response; restart reconciles without a duplicate buy
+    events:
+      - {at: "2026-11-16T10:00:00-05:00", action: broker, set: {lost_response: buy}}
+      - {at: "2026-11-16T10:16:00-05:00", action: restart}
+    expect: *probability_round_trip_expect
+
+  - <<: *probability_runtime
+    id: probability_kill
+    description: kill preempts an open bracket even with the forecaster unavailable
+    events:
+      - {at: "2026-11-16T10:16:00-05:00", action: agent, script: {fail: [probability_forecaster]}}
+      - {at: "2026-11-16T10:17:00-05:00", action: kill}
+    expect:
+      orders: 2
+      positions: {}
+      probability.trades_by_state.closed: 1
+      decision_kinds: {kill: 1}
+      audits: {all_brackets_closed: true, sells_capped_to_broker: true}
+
+  - <<: *probability_runtime
+    id: probability_stale_quote
+    description: stale quotes block all entries while forecasts remain auditable
+    events:
+      - {at: "2026-11-16T10:00:00-05:00", action: broker, set: {quote_age_seconds: 1800}}
+    expect:
+      orders: 0
+      probability.gate_failures.fresh_quote_and_state>=: 1
+
+  - <<: *probability_runtime
+    id: probability_empty_screen
+    description: no scored leaderboard rows produces a coverage warning, not an all-universe scan
+    bars:
+      tickers:
+        NVDA: *probability_fixture_ticker
+    start_at: "2026-11-16T09:45:00-05:00"
+    config:
+      <<: *probability_fixture_config
+      leaderboard.eligibility.min_addv_usd: 1000000000000
+    expect:
+      orders: 0
+      probability.forecasts: 0
+      reasons_contain: ["no scored rows"]
+
+  - <<: *probability_runtime
+    id: probability_target
+    description: a target-crossing quote exits the managed bracket
+    bars:
+      <<: *probability_fixture_bars
+      tickers:
+        NVDA:
+          <<: *probability_fixture_ticker
+          overrides:
+            "2026-11-16T10:30:00-05:00": {open: 110, high: 111, low: 109, close: 110}
+    expect:
+      <<: *probability_round_trip_expect
+      probability.exit_reasons.target level: 1
+      probability.labels.outcomes.target_first>=: 1
+
+  - <<: *probability_runtime
+    id: probability_stop
+    description: a gap through the stop exits at the observable price, not the stop level
+    bars:
+      <<: *probability_fixture_bars
+      tickers:
+        NVDA:
+          <<: *probability_fixture_ticker
+          overrides:
+            "2026-11-16T10:30:00-05:00": {open: 95, high: 96, low: 94, close: 95}
+    expect:
+      <<: *probability_round_trip_expect
+      probability.exit_reasons.stop level: 1
+      probability.labels.outcomes.stop_first>=: 1
+
+  - <<: *probability_runtime
+    id: probability_same_bar_tie
+    description: OHLC labels resolve a two-level touch stop-first without inventing intrabar watcher fills
+    bars:
+      <<: *probability_fixture_bars
+      tickers:
+        NVDA:
+          <<: *probability_fixture_ticker
+          overrides:
+            "2026-11-16T10:30:00-05:00": {open: 101, high: 110, low: 95, close: 101}
+    expect:
+      <<: *probability_round_trip_expect
+      probability.exit_reasons.time stop: 1
+      probability.labels.outcomes.stop_first>=: 1
+
+  - <<: *probability_runtime
+    id: probability_pause
+    description: pausing entries does not pause the existing bracket's time exit or labels
+    events:
+      - {at: "2026-11-16T10:16:00-05:00", action: pause}
+    expect:
+      <<: *probability_round_trip_expect
+      probability.gate_failures.operator_clear>=: 1
+      probability.exit_reasons.time stop: 1
+
+  - <<: *probability_runtime
+    id: probability_flatten
+    description: operator flatten owns the bracket and prevents a second exit
+    events:
+      - {at: "2026-11-16T10:17:00-05:00", action: flatten}
+    expect:
+      <<: *probability_round_trip_expect
+      decision_kinds: {flatten: 1}
+
+  - <<: *probability_runtime
+    id: probability_token_budget
+    description: token exhaustion after entry cannot prevent its exit or label
+    config:
+      <<: *probability_fixture_config
+      budgets.daily_token_budget: 80
+    expect:
+      orders: 2
+      fills: 2
+      agent_calls: 2
+      probability.trades_by_state.closed: 1
+      probability.exit_reasons.time stop: 1
+      reasons_contain: [token budget exhausted]
+      audits: {all_brackets_closed: true, labels_complete: true, no_overdue_labels: true}
+
+  - <<: *probability_runtime
+    id: probability_missing_bar
+    description: a missing horizon bar becomes explicitly unlabelable
+    bars:
+      <<: *probability_fixture_bars
+      tickers:
+        NVDA:
+          <<: *probability_fixture_ticker
+          overrides:
+            "2026-11-16T10:30:00-05:00": {missing: true}
+    expect:
+      probability.unlabelable_reasons.non_contiguous>=: 1
+      audits: {all_brackets_closed: true, labels_complete: true}
+
+  - <<: *probability_runtime
+    id: probability_adjustment_epoch
+    description: a new adjustment epoch invalidates forecasts spanning the change
+    bars:
+      <<: *probability_fixture_bars
+      tickers:
+        NVDA:
+          <<: *probability_fixture_ticker
+          overrides:
+            "2026-11-16T10:30:00-05:00": {adjustment_epoch: 1}
+    expect:
+      probability.unlabelable_reasons.cross_epoch>=: 1
+      audits: {all_brackets_closed: true}
+
+  - <<: *probability_runtime
+    id: probability_candidate_caps
+    description: cross-basket selection admits only the capped candidates, not every ticker
+    config:
+      <<: *probability_fixture_config
+      probability.candidates.max_forecasts_per_bar: 2
+      probability.candidates.top_n: 1
+    bars:
+      <<: *probability_fixture_bars
+      tickers:
+        NVDA: *probability_fixture_ticker
+        AMD: {start: 120, step: 0.01, wiggle: 0.001, seed: 2}
+        SPY: {start: 500, step: 0.1, wiggle: 0.001, seed: 3}
+    news:
+      - {at: "2026-11-16T09:45:00-05:00", tickers: [NVDA, AMD, SPY], sentiment: bullish}
+    expect:
+      probability.forecasts>=: 20
+      probability.trades_by_state.closed: 1
+      audits: {candidate_cap: true, max_entries_per_bar: true, max_entries_per_session: true}
+
+  - <<: *probability_runtime
+    id: probability_half_day
+    description: a half-day uses the 13:00 close and blocks the final horizon window
+    start_at: "2026-11-27T10:00:00-05:00"
+    bars:
+      days: ["2026-11-25", "2026-11-27"]
+      tickers:
+        NVDA: *probability_fixture_ticker
+    news:
+      - {at: "2026-11-27T09:45:00-05:00", tickers: [NVDA], sentiment: bullish}
+    expect:
+      probability.forecasts>=: 8
+      probability.gate_failures.session_window>=: 4
+      probability.unlabelable_reasons.cross_close>=: 1
+      audits: {all_brackets_closed: true, labels_complete: true}
+
+  - <<: *probability_runtime
+    id: probability_risk_exit
+    description: corroborated hard risk closes a bracket without waiting for a forecast
+    events:
+      - {at: "2026-11-16T10:16:00-05:00", action: agent, script: {fail: [probability_forecaster]}}
+      - at: "2026-11-16T10:17:00-05:00"
+        action: risk
+        observations:
+          - {ticker: NVDA, severity: 0.95, origin: first}
+          - {ticker: NVDA, severity: 0.95, origin: second}
+    expect:
+      probability.trades_by_state.closed: 1
+      decision_kinds: {risk: 1}
+      positions: {}
+      audits: {all_brackets_closed: true, sells_capped_to_broker: true}
+
+  - <<: *probability_runtime
+    id: probability_order_budget
+    description: an exhausted entry-leg budget still allows the required bracket exit
+    config:
+      <<: *probability_fixture_config
+      probability.sizing.max_order_legs_per_session: 1
+    expect:
+      <<: *probability_round_trip_expect
+      reasons_contain: [max_order_legs_per_session]
+
+  - <<: *probability_runtime
+    id: probability_legacy_position
+    description: leave_until_flat blocks adding to a legacy holding
+    seed:
+      positions: [{ticker: NVDA, quantity: 10}]
+    expect:
+      orders: 0
+      probability.gate_failures.legacy_position_cutover>=: 1
+      positions: {NVDA: 10}
+
   - id: cash_patience
     description: repeated weak signals + scheduled reviews never move cash
     clock: "2026-11-16T12:29:00-05:00"

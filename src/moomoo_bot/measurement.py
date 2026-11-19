@@ -392,6 +392,74 @@ def _token_cost_per_decision(store: EvidenceStore, decisions) -> dict[str, int]:
     return out
 
 
+def _probability_section(store: EvidenceStore, start: date | None,
+                         end: date) -> dict[str, Any]:
+    """Forecast skill / calibration / drift, kept separate from P&L attribution."""
+    def in_window(rec) -> bool:
+        day = et_date(rec.recorded_at)
+        return (start is None or day >= start) and day <= end
+
+    lineages: dict[Any, Any] = {}
+    for rec in store.query(type="forecast", limit=100000):  # newest first
+        if in_window(rec):
+            key = (rec.subject, rec.payload.get("as_of"),
+                   rec.payload.get("geometry_hash"))
+            lineages.setdefault(key, rec)
+    actions: dict[str, int] = {}
+    for rec in lineages.values():
+        action = str(rec.payload.get("action", "unknown"))
+        actions[action] = actions.get(action, 0) + 1
+    labels = [rec for rec in store.query(type="forecast_label", limit=100000)
+              if in_window(rec)]
+    outcomes = {"target_first": 0, "stop_first": 0, "neither": 0}
+    unlabelable = 0
+    realized: list[float] = []
+    for rec in labels:
+        payload = rec.payload
+        if payload.get("unlabelable"):
+            unlabelable += 1
+            continue
+        outcomes[payload.get("outcome")] = outcomes.get(payload.get("outcome"), 0) + 1
+        if payload.get("realized_r") is not None:
+            realized.append(float(payload["realized_r"]))
+    calibration = None
+    fits = [rec for rec in store.query(type="calibration_fit", limit=10000)
+            if in_window(rec)]
+    if fits:
+        latest = fits[0].payload
+        calibration = {key: latest.get(key) for key in (
+            "scope_hash", "fitted_at", "objective", "w_model", "n_windows",
+            "effective_days", "brier_model", "brier_base", "brier_blended",
+            "weight_ci", "model_weight_zero")}
+    drift = None
+    for rec in store.query(type="extraction", limit=100000):
+        if (in_window(rec)
+                and rec.payload.get("kind") == "probability_drift"):
+            drift = {key: rec.payload.get(key) for key in (
+                "scope_hash", "status", "entries_blocked", "model_weight_zero")}
+            break
+    latest_trades: dict[str, Any] = {}
+    for rec in store.query(type="trade", limit=100000):  # newest first
+        trade_id = rec.payload.get("trade_id")
+        if trade_id and in_window(rec) and trade_id not in latest_trades:
+            latest_trades[trade_id] = rec.payload
+    trades: dict[str, int] = {}
+    for payload in latest_trades.values():
+        state = str(payload.get("state", "unknown"))
+        trades[state] = trades.get(state, 0) + 1
+    closed_r = [float(p["realized_r"]) for p in latest_trades.values()
+                if p.get("realized_r") is not None]
+    return {
+        "forecasts": sum(actions.values()), "forecast_actions": actions,
+        "labels": {"total": len(labels), "unlabelable": unlabelable,
+                   "outcomes": outcomes},
+        "label_mean_realized_r": (sum(realized) / len(realized)) if realized else None,
+        "calibration": calibration, "drift": drift,
+        "trades_by_state": trades,
+        "trade_mean_realized_r": (sum(closed_r) / len(closed_r)) if closed_r else None,
+    }
+
+
 def generate_digest(store: EvidenceStore, config: ConfigSnapshot,
                     calendar: MarketCalendar, *,
                     control: VirtualBook | None = None,
@@ -459,6 +527,7 @@ def generate_digest(store: EvidenceStore, config: ConfigSnapshot,
         "best_3": ranked[-3:][::-1], "worst_3": ranked[:3],
         "vs_control": comparison, "vs_spy": spy_comparison,
         "exposure": exposure_accounting(store, calendar, start=start, end=end),
+        "probability": _probability_section(store, start, end),
         "control_note": control.note if control is not None else None,
         "limitation": (f"paper fills optimistic — results are an upper bound on edge; "
                        f"control fee_model={fee_model}, fee_per_trade={fee_per_trade:g}"),
@@ -517,5 +586,35 @@ def render_digest(digest: dict[str, Any]) -> str:
     for r in digest["worst_3"]:
         lines.append(f"  worst: {r['ticker']} {r['side']} {r['attribution']:+.2f} "
                      f"({r['decision_id']}) evidence={r.get('evidence_ids', [])}")
+    probability = digest.get("probability") or {}
+    lines.append("Probability engine (separate from P&L attribution):")
+    actions = probability.get("forecast_actions") or {}
+    lines.append(f"  forecasts: {probability.get('forecasts', 0)} "
+                 f"(buy {actions.get('buy', 0)}, no-action "
+                 f"{actions.get('no-action', 0)}); trades by state "
+                 f"{probability.get('trades_by_state', {})}")
+    labels = probability.get("labels") or {}
+    lines.append(f"  labels: {(labels.get('total', 0) - labels.get('unlabelable', 0))} "
+                 f"labelled, {labels.get('unlabelable', 0)} unlabelable; outcomes "
+                 f"{labels.get('outcomes', {})}")
+    if probability.get("label_mean_realized_r") is not None:
+        lines.append(f"  forecast mean realized R: "
+                     f"{probability['label_mean_realized_r']:+.3f}")
+    if probability.get("trade_mean_realized_r") is not None:
+        lines.append(f"  closed trade mean realized R: "
+                     f"{probability['trade_mean_realized_r']:+.3f}")
+    calibration = probability.get("calibration")
+    if calibration:
+        lines.append(
+            f"  calibration {calibration.get('scope_hash')}: w_model="
+            f"{calibration.get('w_model')} (n={calibration.get('n_windows')}, "
+            f"days={calibration.get('effective_days')}) brier model/base/blend="
+            f"{calibration.get('brier_model')}/{calibration.get('brier_base')}/"
+            f"{calibration.get('brier_blended')} ci={calibration.get('weight_ci')} "
+            f"objective={calibration.get('objective')}")
+    else:
+        lines.append("  calibration: no fitted scope yet")
+    drift = probability.get("drift")
+    lines.append(f"  drift: {drift.get('status') if drift else 'none recorded'}")
     lines.append(digest["limitation"])
     return "\n".join(lines)

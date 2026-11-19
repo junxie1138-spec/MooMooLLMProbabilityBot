@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import importlib.util
 import socket
+import json
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -449,3 +451,258 @@ def test_bars_mode_opens_no_socket(monkeypatch):
         run.close()
     assert summary["bars"] == 26
     assert run.replay.store.path == ":memory:"
+
+
+PROBABILITY_SCENARIOS = {
+    name: spec for name, spec in replay.load_scenarios(replay.SCENARIOS_PATH).items()
+    if spec.get("mode") == "probability"
+}
+REQUIRED_PROBABILITY_AUDITS = (
+    "single_probability_entry_path", "no_legacy_entry_calls", "candidate_cap",
+    "max_entries_per_bar", "max_entries_per_session", "leg_identity",
+    "write_ahead_intents", "sells_capped_to_broker", "no_runtime_errors",
+)
+
+
+def test_probability_mode_is_explicit_and_cannot_change_the_account_or_entry_engine():
+    before = (_ROOT / "config" / "config.yaml").read_bytes()
+    legacy = replay.harness_config()
+    probability = replay.harness_config(engine="probability")
+    assert legacy.get("strategy.engine") == "leaderboard"
+    assert not legacy.get("probability.enabled")
+    assert probability.get("strategy.engine") == "probability"
+    assert probability.get("probability.enabled")
+    assert not probability.get("orchestrator.research_cycle.enabled")
+    for overrides in ({"strategy.engine": "leaderboard"}, {"probability.enabled": False}):
+        with pytest.raises(replay.HarnessError, match="cannot switch entry engines"):
+            replay.harness_config(overrides, engine="probability")
+    with pytest.raises(replay.HarnessAccountError, match="account pin"):
+        replay.harness_config({"broker.paper_acc_id": COMPETITION}, engine="probability")
+    assert (_ROOT / "config" / "config.yaml").read_bytes() == before
+    with pytest.raises(replay.HarnessError, match="this command runs bars"):
+        replay._select("probability_round_trip", PROBABILITY_SCENARIOS, "bars")
+
+
+def test_probability_expectations_fail_closed_on_missing_fields_and_audits():
+    summary = {"probability": {"labels": {"total": 3}}, "audits": {}}
+    assert not _failures({"probability.labels.total>=": 3}, summary)
+    assert len(_failures({"probability.labels.total>=": 4,
+                          "probability.missing>=": 0,
+                          "audits": {"misspelled": False}}, summary)) == 3
+    with pytest.raises(replay.HarnessError, match="no runtime scenarios"):
+        replay._run_bar_scenarios([], report_name="unused")
+    with pytest.raises(replay.HarnessError, match="no expectations"):
+        replay._run_bar_scenarios([{"id": "empty", "mode": "probability"}], report_name="unused")
+
+
+def test_bar_overrides_preserve_explicit_gaps_and_epoch_changes():
+    missing = "2026-11-16T10:30:00-05:00"
+    changed = "2026-11-16T10:45:00-05:00"
+    bars = replay.scenario_bars({"tickers": {"NVDA": {"overrides": {
+        missing: {"missing": True}, changed: {
+            "open": 95, "high": 96, "low": 94, "close": 95, "adjustment_epoch": 1}}}}})["NVDA"]
+    assert len(bars) == 25
+    assert all(b.end != parse_utc(missing) for b in bars)
+    patched = next(b for b in bars if b.end == parse_utc(changed))
+    assert (patched.open, patched.high, patched.low, patched.close, patched.adjustment_epoch) == \
+        (95, 96, 94, 95, 1)
+
+
+@pytest.fixture(scope="module")
+def probability_runs():
+    cached = {}
+    production = _ROOT / "data" / "evidence.sqlite3"
+    before = production.stat().st_mtime_ns if production.exists() else None
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("probability replay must never open a socket")
+
+    def get(name):
+        name = f"probability_{name}" if not name.startswith("probability_") else name
+        if name not in cached:
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(socket, "socket", no_network)
+                run = replay.BarRun(PROBABILITY_SCENARIOS[name])
+                try:
+                    summary = run.run()
+                    trace = run.trace(summary)
+                except BaseException:
+                    run.close()
+                    raise
+            cached[name] = run, summary, trace
+        return cached[name]
+
+    yield get
+    for run, _, _ in cached.values():
+        run.close()
+    assert (production.stat().st_mtime_ns if production.exists() else None) == before
+
+
+@pytest.mark.slow
+class TestProbabilityRuntime:
+    @pytest.mark.parametrize("name", list(PROBABILITY_SCENARIOS))
+    def test_shipped_scenarios(self, name, probability_runs):
+        run, summary, _ = probability_runs(name)
+        assert run.replay.store.path == ":memory:"
+        assert _failures(PROBABILITY_SCENARIOS[name]["expect"], summary) == []
+        assert all(summary["audits"][key] for key in REQUIRED_PROBABILITY_AUDITS)
+
+    def test_end_to_end_lineage_and_actual_filled_risk(self, probability_runs):
+        _, summary, trace = probability_runs("round_trip")
+        records = trace["records"]
+        assert all(records[kind] for kind in (
+            "bar", "leaderboard_snapshot", "base_rate_snapshot", "forecast",
+            "decision", "order_intent", "order", "trade", "forecast_label", "calibration_fit"))
+        trade = summary["probability"]["trades"][0]
+        proposal = next(d["proposal"] for s in trace["steps"]
+                        for d in s.get("bar_close", {}).get("probability", {}).get("decisions", [])
+                        if d.get("action") == "buy")
+        assert proposal["probability_forecast_id"] == trade["forecast_id"]
+        states = {r["payload"]["to_state"] for r in records["decision_transition"]
+                  if r["subject"] == trade["decision_id"]}
+        assert {"validated", "risk_checked", "approved", "filled"} <= states
+        forecast = next(r for r in records["forecast"] if r["id"] == trade["forecast_id"])
+        assert forecast["supersedes"] in {r["id"] for r in records["forecast"]}
+        assert forecast["payload"]["action"] == "buy"
+        assert all(g["passed"] for g in forecast["payload"]["gate_trace"])
+        size = forecast["payload"]["sizing"]
+        assert size["actual_notional"] < size["raw_notional"]
+        assert trade["actual_risk_usd"] == pytest.approx(
+            trade["entry_quantity"] * trade["entry_price"] * trade["sl_bp"] / 10000)
+        assert all(fill["trade_id"] == trade["trade_id"] for fill in summary["fill_detail"])
+        assert {fill["leg"] for fill in summary["fill_detail"]} == {"entry", "time_exit"}
+        assert trace["config"]["values"]["strategy"]["engine"] == "probability"
+        assert trace["config_hash"] == summary["config_hash"]
+
+    def test_labels_include_untraded_forecasts_without_future_evidence(self, probability_runs):
+        _, summary, trace = probability_runs("round_trip")
+        forecasts = {r["id"]: r for r in trace["records"]["forecast"]}
+        superseded = {r["supersedes"] for r in forecasts.values() if r["supersedes"]}
+        labels = trace["records"]["forecast_label"]
+        assert {r["payload"]["forecast_id"] for r in labels} == forecasts.keys() - superseded
+        traded = {t["forecast_id"] for t in summary["probability"]["trades"]}
+        assert any(r["payload"]["forecast_id"] not in traded for r in labels)
+        evidence = {r["id"]: r for kind in ("interpretation", "feed_item", "bar", "quote")
+                    for r in trace["records"][kind]}
+        for record in forecasts.values():
+            forecast = record["payload"]
+            at = parse_utc(forecast["as_of"])
+            assert all(parse_utc(evidence[rid]["recorded_at"]) < at
+                       for rid in forecast["evidence_ids"])
+            assert parse_utc(forecast["base_rates"]["as_of"]) <= at
+        for record in labels:
+            label = record["payload"]
+            forecast = forecasts[label["forecast_id"]]["payload"]
+            if not label["unlabelable"]:
+                assert parse_utc(record["recorded_at"]) >= parse_utc(forecast["as_of"]) + \
+                    timedelta(minutes=forecast["horizon_minutes"])
+        for record in trace["records"]["calibration_fit"]:
+            fit = record["payload"]
+            assert fit["objective"] == "base_rate"
+            assert fit["geometry_hash"] and fit["screen_hash"] and fit["question"]
+            assert any(parse_utc(label["recorded_at"]) <= parse_utc(fit["fitted_at"])
+                       and not label["payload"]["unlabelable"] for label in labels)
+
+    @pytest.mark.parametrize("name,old_state,action", [
+        ("restart", "open", "rearmed"), ("lost_response", "unknown", "closed")])
+    def test_restart_uses_real_recovery_without_duplicate_entries(
+            self, name, old_state, action, probability_runs):
+        _, summary, trace = probability_runs(name)
+        recovered = next(e for e in trace["events"] if e["action"] == "restart")
+        recovery = recovered["result"]["recovery"]["probability"]
+        assert recovery["trades"][0]["from_state"] == old_state
+        assert recovery["trades"][0]["action"] == action
+        assert not recovery["unresolved"] and not recovery["blocked_tickers"]
+        assert len([s for s in trace["broker_submissions"] if s["side"] == "buy"]) == 1
+        assert not summary["positions"]
+        if name == "lost_response":
+            assert any(r["payload"]["to_state"] == "unknown"
+                       for r in trace["records"]["order_transition"])
+
+    def test_partial_entry_cancels_remainder_and_sells_only_filled_quantity(self, probability_runs):
+        _, summary, trace = probability_runs("partial_entry")
+        buy, sell = trace["broker_submissions"]
+        assert sell["quantity"] == buy["quantity"] / 2 == sell["held_before"]
+        states = {r["payload"]["to_state"] for r in trace["records"]["order_transition"]}
+        assert {"partially_filled", "cancelled", "filled"} <= states
+        trade = summary["probability"]["trades"][0]
+        assert trade["entry_quantity"] == buy["quantity"]
+        assert trade["filled_quantity"] == sell["quantity"]
+        assert trade["actual_risk_usd"] == pytest.approx(
+            sell["quantity"] * trade["entry_price"] * trade["sl_bp"] / 10000)
+
+    @pytest.mark.parametrize("name,price,outcome", [
+        ("target", 110, "target_first"), ("stop", 95, "stop_first")])
+    def test_gap_labels_use_open_not_planned_level(self, name, price, outcome, probability_runs):
+        _, summary, trace = probability_runs(name)
+        trade = summary["probability"]["trades"][0]
+        label = next(r["payload"] for r in trace["records"]["forecast_label"]
+                     if r["payload"]["forecast_id"] == trade["forecast_id"])
+        assert label["outcome"] == outcome and label["gap_through"]
+        assert label["effective_fill_price"] == price
+        sell = next(f for f in summary["fill_detail"] if f["side"] == "sell")
+        assert sell["reference_close"] == price and sell["price"] < price
+
+    def test_same_bar_tie_is_labelled_conservatively_not_a_fake_intrabar_fill(self, probability_runs):
+        _, summary, trace = probability_runs("same_bar_tie")
+        trade = summary["probability"]["trades"][0]
+        label = next(r["payload"] for r in trace["records"]["forecast_label"]
+                     if r["payload"]["forecast_id"] == trade["forecast_id"])
+        assert label["outcome"] == "stop_first" and label["ambiguous"]
+        assert not label["gap_through"]
+        assert trade["exit_reason"] == "time stop"
+
+    def test_half_day_and_cross_basket_caps_are_nonvacuous(self, probability_runs):
+        _, summary, trace = probability_runs("half_day")
+        assert summary["bars"] == 13
+        assert trace["steps"][-1]["as_of"] == "2026-11-27T18:00:00.000000Z"
+        _, _, trace = probability_runs("candidate_caps")
+        groups = [s["bar_close"]["probability"]["candidates"] for s in trace["steps"]
+                  if s.get("bar_close", {}).get("probability")]
+        assert any(len(group) == 2 for group in groups)
+        assert all(group[0] == "SPY" and len(group) == 2 for group in groups)
+        for record in trace["records"]["forecast"]:
+            assert record["payload"]["rank"] == 1
+
+    @pytest.mark.parametrize("mutation,audit", [
+        ("intent", "write_ahead_intents"), ("link", "single_probability_entry_path"),
+        ("sell", "sells_capped_to_broker"), ("legacy", "no_legacy_entry_calls")])
+    def test_audits_reject_mutated_safety_evidence(self, mutation, audit, probability_runs, monkeypatch):
+        run, summary, _ = probability_runs("round_trip")
+        assert run.audits(summary)[audit]
+        query = run.replay.store.query
+
+        def changed_query(*args, **kwargs):
+            rows = query(*args, **kwargs)
+            if mutation == "intent" and kwargs.get("type") == "order_intent":
+                return []
+            if mutation == "link" and kwargs.get("type") == "order":
+                return [replace(r, payload={**r.payload, "trade_id": None})
+                        if r.payload["side"] == "buy" else r for r in rows]
+            return rows
+
+        monkeypatch.setattr(run.replay.store, "query", changed_query)
+        if mutation == "sell":
+            monkeypatch.setattr(run.replay.broker, "submissions", [
+                {"side": "sell", "quantity": 2, "held_before": 1}])
+        if mutation == "legacy":
+            monkeypatch.setattr(run.transport, "calls", [("research_decision", "propose")])
+        assert not run.audits(summary)[audit]
+
+    def test_cli_writes_trace_and_cannot_override_required_audits(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(replay, "REPORT_DIR", tmp_path)
+        assert replay.main(["probability", "--scenario", "probability_round_trip"]) == 0
+        trace_file = next(tmp_path.glob("*/probability_round_trip.trace.json"))
+        trace = json.loads(trace_file.read_text())
+        assert trace["records"]["forecast"] and trace["records"]["trade"]
+        text = trace_file.with_name("report.txt").read_text()
+        assert "forecast skill (not P&L)" in text and "engine=probability" in text
+        original = replay.BarRun.audits
+
+        def failed_audit(self, report):
+            return {**original(self, report), "single_probability_entry_path": False}
+
+        monkeypatch.setattr(replay.BarRun, "audits", failed_audit)
+        scenario = {**PROBABILITY_SCENARIOS["probability_round_trip"],
+                    "expect": {"audits": {"single_probability_entry_path": False}}}
+        assert replay._run_bar_scenarios([scenario], report_name="must-fail") == 1

@@ -12,6 +12,7 @@ Runtime dispatch uses the keys below, not the hyphenated skill names:
 - `portfolio_manager` → `portfolio-manager`: `assess_threshold`, `risk_action`; investigation judgment and risk-action acknowledgement only.
 - `research_decision` → `research-decision`: `propose`, `revise`, `repair`; thesis and target-weight proposal.
 - `critic` → `critic`: `critique`; one bounded challenge of applicable proposals.
+- `probability_forecaster` → `probability-forecaster`: `forecast`, `repair`; probabilities for leaderboard candidates only, never sizing, prices, or orders.
 - `technical_view` → `technical-view`: `analyze`; optional, disabled by default.
 
 ## Runtime ownership and validation
@@ -31,7 +32,7 @@ News, fundamental, and technical contracts have no `abstain` field: explain insu
 ## Package contents and configuration
 
 - `*/SKILL.md`: separate role skills, with hyphenated skill names.
-- `contracts/*.schema.json`: seven agent-output reference contracts.
+- `contracts/*.schema.json`: eight agent-output reference contracts.
 - `agent-configs/worker-agent.template.json`: read-only worker template with numeric skill version `1` and model `default`.
 - `agent-configs/environment.json`: shared minimal Cloud Environment template.
 - `agent-configs/role-agent-matrix.yaml`: runtime role-to-skill/task reference.

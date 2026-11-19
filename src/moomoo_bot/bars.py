@@ -29,11 +29,23 @@ from .store.store import EvidenceStore
 log = logging.getLogger(__name__)
 
 PRODUCER = "bar_recorder"
+# Read paths always scan the subject's full recorded history: `limit` bounds the
+# RESULT, so it must be applied after epoch dedupe, never as a SQL row cap.
+READ_ALL = 100_000
 
 
-def bar_record_id(ticker: str, end: datetime, autype: int) -> str:
-    """Deterministic id: the same bar fetched twice is the same record."""
-    digest = hashlib.sha256(f"{ticker}:{to_utc_iso(end)}:{autype}".encode()).hexdigest()
+def bar_record_id(ticker: str, end: datetime, autype: int,
+                  adjustment_epoch: int = 0) -> str:
+    """Deterministic id: the same bar fetched twice is the same record.
+
+    The adjustment epoch is part of bar identity (S1): bars stored under an
+    older corporate-action scale must never collide with re-adjusted ones.
+    Epoch 0 keeps the pre-v2 id, so an upgrade does not duplicate existing bars.
+    """
+    key = f"{ticker}:{to_utc_iso(end)}:{autype}"
+    if adjustment_epoch:
+        key += f":{adjustment_epoch}"
+    digest = hashlib.sha256(key.encode()).hexdigest()
     return f"bar-{digest[:24]}"
 
 
@@ -51,6 +63,7 @@ def bar_to_payload(bar: Bar, *, autype: int) -> dict:
         "period_minutes": bar.period_minutes,
         "completed": True,
         "autype": autype,
+        "adjustment_epoch": bar.adjustment_epoch,
         "session_date": to_et(bar.end).date().isoformat(),
     }
 
@@ -68,7 +81,33 @@ def bar_from_payload(payload: dict) -> Bar:
         turnover=float(payload.get("turnover", 0.0)),
         completed=bool(payload.get("completed", True)),
         period_minutes=int(payload.get("period_minutes", 15)),
+        adjustment_epoch=int(payload.get("adjustment_epoch", 0)),
     )
+
+
+def newest_bars_by_end(records: Iterable, *, now: datetime) -> list[Bar]:
+    """One bar per end at its highest adjustment epoch, ends ascending.
+
+    `records` must arrive newest-recorded first (the store's query order), so an
+    epoch tie keeps the most recently recorded row. Mixed epochs can still
+    remain when only part of the history was re-adjusted — callers guard that
+    with `common_adjustment_epoch`."""
+    by_end: dict[datetime, Bar] = {}
+    for rec in records:
+        bar = bar_from_payload(rec.payload)
+        if bar.end > now or not bar.completed:
+            continue
+        current = by_end.get(bar.end)
+        if current is None or bar.adjustment_epoch > current.adjustment_epoch:
+            by_end[bar.end] = bar
+    return [by_end[end] for end in sorted(by_end)]
+
+
+def common_adjustment_epoch(bars: Iterable[Bar]) -> int | None:
+    """S1 epoch semantics: a window is usable only when every bar shares one
+    adjustment epoch. Empty or mixed input returns None — no cross-epoch windows."""
+    epochs = {bar.adjustment_epoch for bar in bars}
+    return epochs.pop() if len(epochs) == 1 else None
 
 
 def in_regular_session(bar: Bar, calendar: MarketCalendar) -> bool:
@@ -158,7 +197,7 @@ class BarRecorder:
                 continue
             if not in_regular_session(bar, self._calendar):
                 continue
-            rid = bar_record_id(ticker, bar.end, autype)
+            rid = bar_record_id(ticker, bar.end, autype, bar.adjustment_epoch)
             if self._store.get(rid) is not None:
                 continue
             self._store.append(
@@ -208,17 +247,29 @@ class BarRecorder:
     def completed(self, ticker: str, *, limit: int = 400,
                   now: datetime | None = None, since: datetime | None = None,
                   until: datetime | None = None) -> list[Bar]:
-        """Completed bars, oldest first. `until` defaults to now so a bar that
-        has not closed yet can never leak into a feature window."""
+        """Completed bars, oldest first, one per end at its NEWEST adjustment
+        epoch. `until` defaults to now so a bar that has not closed yet can
+        never leak into a feature window. `limit` is applied AFTER epoch
+        dedupe and returns the last N bars, so a re-adjusted backfill can never
+        consume the window with stale duplicate rows."""
         now = now or self._now()
         recs = self._store.query(type="bar", subject=ticker, since=since,
-                                 until=until or now, limit=limit)
-        by_end: dict[datetime, Bar] = {}
-        for rec in recs:
-            bar = bar_from_payload(rec.payload)
-            if bar.end <= now and bar.completed:
-                by_end[bar.end] = bar
-        return [by_end[end] for end in sorted(by_end)]
+                                 until=until or now, limit=READ_ALL)
+        bars = newest_bars_by_end(recs, now=now)
+        return bars[-limit:] if limit > 0 else []
+
+    def record_id(self, ticker: str, end: datetime) -> str | None:
+        """Stored bar record id for `end` under the newest adjustment epoch —
+        the same record `completed()` would return for that end."""
+        best_epoch: int | None = None
+        best_id: str | None = None
+        for rec in self._store.query(type="bar", subject=ticker, limit=READ_ALL):
+            if parse_utc(rec.payload["end"]) != end:
+                continue
+            epoch = int(rec.payload.get("adjustment_epoch", 0))
+            if best_epoch is None or epoch > best_epoch:
+                best_epoch, best_id = epoch, rec.id
+        return best_id
 
     def latest(self, ticker: str, *, now: datetime | None = None) -> Bar | None:
         bars = self.completed(ticker, limit=1, now=now)

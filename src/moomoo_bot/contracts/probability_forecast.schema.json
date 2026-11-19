@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "moomoo-bot/probability_forecast",
+  "title": "Minimal equity probability forecast (PRD v2 §7.2)",
+  "description": "Two questions only: a 3-way long-bracket choice and a binary direction probability. The role cannot return action, target_weight, quantity, prices, or order type; the application rejects any extra field.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["long_bracket", "direction", "rationale", "cited_evidence_ids"],
+  "properties": {
+    "long_bracket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "probabilities", "choice"],
+      "properties": {
+        "type": {"const": "choice"},
+        "probabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["target_first", "stop_first", "neither"],
+          "properties": {
+            "target_first": {"type": "number", "minimum": 0, "maximum": 1},
+            "stop_first": {"type": "number", "minimum": 0, "maximum": 1},
+            "neither": {"type": "number", "minimum": 0, "maximum": 1}
+          }
+        },
+        "choice": {"enum": ["target_first", "stop_first", "neither"]}
+      }
+    },
+    "direction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "noul"],
+      "properties": {
+        "type": {"const": "noul"},
+        "noul": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "rationale": {"type": "string", "minLength": 1},
+    "cited_evidence_ids": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    }
+  }
+}

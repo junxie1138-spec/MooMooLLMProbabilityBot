@@ -70,6 +70,14 @@ class FailingPM:
         raise AgentError("PM unavailable")
 
 
+class RecordingPM:
+    def __init__(self):
+        self.calls = []
+
+    def dispatch(self, role, task, context, timeout=None):
+        self.calls.append((role, task, context))
+
+
 def buy(engine, store, config, clock, ticker, qty):
     did = create_decision(store, producer="test", trigger={"kind": "test"},
                           config_snapshot=config.as_dict(), evidence_ids=[], ticker=ticker)
@@ -577,3 +585,174 @@ def test_pm_candidates_include_held_stocks_outside_universe(env):
     risk._client = SimpleNamespace(dispatch=dispatch)
     assert risk._dispatch_pm(snapshot, 0.6, {"kind": "drawdown"}, clock())
     assert contexts[0]["candidate_tickers"] == ["NVDA", "AMD"]
+
+
+# -- QA3 M3/M5: bracket preempt outcomes on the risk path ----------------------------
+
+def test_preempt_reduce_tier_books_an_atomic_close(env):
+    store, clock, config, fake, portfolio, engine, risk, alerts = env
+    pm = RecordingPM()
+    risk._client = pm
+    calls = []
+
+    def preempt(ticker, *, reason, priority):
+        calls.append((ticker, priority, reason))
+        return {"ticker": ticker, "reason": reason,
+                "outcomes": [{"trade_id": "t1", "decision_id": "d1", "quantity": 10.0}]}
+
+    risk.exit_preempt = preempt
+    buy(engine, store, config, clock, "NVDA", 100)
+    portfolio.refresh()
+    risk._above_since[("NVDA", "reduce")] = clock() - timedelta(seconds=1801)
+    risk.observe("NVDA", "news_severity", "cluster:bracket", 0.8, [])
+    portfolio.refresh()
+    risk.evaluate()
+    assert len(calls) == 1 and calls[0][0] == "NVDA" and calls[0][1] == "risk"
+    assert calls[0][2].startswith("reduce:")
+    # the bracket preempt flattens the whole trade: never booked as a reduce
+    assert risk._reduces_today == 0
+    assert risk._closes_today == 1
+    assert any("auto-close" in a and "reduce" in a for a in alerts)
+    actions = [ctx["risk_action"] for _, task, ctx in pm.calls if task == "risk_action"]
+    assert actions and actions[0]["quantity"] == 10.0  # actual exited quantity
+
+
+def test_preempt_bypass_notifies_operator_and_pm(env):
+    store, clock, config, fake, portfolio, engine, risk, alerts = env
+    pm = RecordingPM()
+    risk._client = pm
+    risk.exit_preempt = lambda ticker, *, reason, priority: {
+        "ticker": ticker, "reason": reason,
+        "outcomes": [{"trade_id": "t1", "decision_id": "d-hard", "quantity": 100.0}]}
+    buy(engine, store, config, clock, "NVDA", 100)
+    portfolio.refresh()
+    risk._closes_today = risk._max_closes  # caps already exhausted by prior actions
+    for origin in ("fraud", "halt", "probe"):
+        risk.observe("NVDA", "news_severity", f"cluster:{origin}", 0.95, [])
+    portfolio.refresh()
+    risk.evaluate()
+    assert any("OPERATOR" in a and "bypassed caps" in a for a in alerts)
+    actions = [ctx["risk_action"] for _, task, ctx in pm.calls if task == "risk_action"]
+    assert actions and actions[0]["action"] == "close"
+    assert risk._closes_today == risk._max_closes + 1
+
+
+def test_refused_preempt_counts_nothing_and_never_falls_back(env):
+    store, clock, config, fake, portfolio, engine, risk, alerts = env
+    pm = RecordingPM()
+    risk._client = pm
+    buy(engine, store, config, clock, "NVDA", 100)
+    portfolio.refresh()
+    author_calls = []
+    orig = engine.author_exit
+
+    def spy(*args, **kwargs):
+        author_calls.append(args)
+        return orig(*args, **kwargs)
+
+    engine.author_exit = spy
+    risk.exit_preempt = lambda ticker, *, reason, priority: {
+        "ticker": ticker, "reason": reason,
+        "outcomes": [{"trade_id": "t1", "quantity": 0.0, "refused": "live_exit_legs"}]}
+    risk._above_since[("NVDA", "reduce")] = clock() - timedelta(seconds=1801)
+    risk.observe("NVDA", "news_severity", "cluster:refused", 0.8, [])
+    portfolio.refresh()
+    risk.evaluate()
+    assert risk._reduces_today == 0 and risk._closes_today == 0
+    assert not [ctx for _, task, ctx in pm.calls if task == "risk_action"]
+    assert author_calls == []  # never falls back to an uncapped legacy exit
+    assert any("preempt refused" in a and "live_exit_legs" in a for a in alerts)
+    assert not [o for o in store.query(type="order", limit=10000)
+                if o.payload["side"] == "sell"]
+
+
+def test_empty_preempt_outcomes_use_the_legacy_exit(env):
+    store, clock, config, fake, portfolio, engine, risk, alerts = env
+    risk.exit_preempt = lambda ticker, *, reason, priority: {
+        "ticker": ticker, "reason": reason, "outcomes": []}  # held, no bracket
+    buy(engine, store, config, clock, "NVDA", 100)
+    portfolio.refresh()
+    risk._above_since[("NVDA", "reduce")] = clock() - timedelta(seconds=1801)
+    risk.observe("NVDA", "news_severity", "cluster:legacy", 0.8, [])
+    portfolio.refresh()
+    risk.evaluate()
+    sells = [o for o in store.query(type="order", limit=10000)
+             if o.payload["side"] == "sell"]
+    assert sells and sells[0].payload["quantity"] == 50.0
+    assert risk._reduces_today == 1 and risk._closes_today == 0
+    assert any("auto-reduce" in a for a in alerts)
+
+
+def test_bracket_preempt_close_survives_restart(env):
+    store, clock, config, fake, portfolio, engine, risk, alerts = env
+    create_decision(store, producer="bracket_manager",
+                    trigger={"kind": "risk",
+                             "reason": "close: R=0.936 trend=confirmed_hard_event"},
+                    config_snapshot=config.as_dict(), evidence_ids=[], ticker="NVDA",
+                    recorded_at=clock())
+    # a routine bracket leg from the same day must not inflate the close count
+    create_decision(store, producer="bracket_manager",
+                    trigger={"kind": "risk", "reason": "target hit",
+                             "trade_id": "t1", "leg": "target"},
+                    config_snapshot=config.as_dict(), evidence_ids=[], ticker="NVDA",
+                    recorded_at=clock())
+    restarted = RiskEngine(store, config, portfolio, MarketCalendar(), engine,
+                           now=clock, alert=alerts.append)
+    assert restarted._closes_today == 1  # preempt exits count as closes on restart
+    assert not restarted._caps_allow("NVDA", "close", clock(), False)  # cooldown holds
+
+
+# -- QA3-eval F3: routine bracket legs are not risk auto-closes ----------------------
+
+def test_routine_bracket_leg_does_not_book_a_close_on_restart(env):
+    store, clock, config, fake, portfolio, engine, risk, alerts = env
+    create_decision(store, producer="bracket_manager",
+                    trigger={"kind": "risk", "reason": "stop hit",
+                             "trade_id": "t1", "leg": "stop"},
+                    config_snapshot=config.as_dict(), evidence_ids=[], ticker="NVDA",
+                    recorded_at=clock())
+    restarted = RiskEngine(store, config, portfolio, MarketCalendar(), engine,
+                           now=clock, alert=alerts.append)
+    assert restarted._closes_today == 0  # a normal bracket exit exhausts nothing
+    assert "NVDA" not in restarted._last_action
+    assert restarted._caps_allow("NVDA", "close", clock(), False)  # no cooldown
+
+
+# -- QA3-eval F4: the reduce tier must not evade the daily close cap ----------------
+
+def test_reduce_tier_cannot_evade_the_close_cap_in_preempt_mode(env):
+    store, clock, config, fake, portfolio, engine, risk, alerts = env
+    capped = make_config(**{"risk.max_auto_closes_per_day": 1,
+                            "competition.max_single_stock_pct": 1.0})
+    buy(engine, store, config, clock, "NVDA", 100)
+    portfolio.refresh()
+    calls = []
+    preempt_mode = RiskEngine(store, capped, portfolio, MarketCalendar(), engine,
+                              now=clock, alert=alerts.append)
+    preempt_mode.exit_preempt = lambda ticker, *, reason, priority: (
+        calls.append(ticker) or
+        {"ticker": ticker, "reason": reason,
+         "outcomes": [{"trade_id": "t1", "decision_id": "d1", "quantity": 100.0}]})
+    preempt_mode._closes_today = 1  # the daily close budget is already spent
+    preempt_mode._above_since[("NVDA", "reduce")] = clock() - timedelta(seconds=1801)
+    preempt_mode.observe("NVDA", "news_severity", "cluster:caps", 0.8, [])
+    portfolio.refresh()
+    preempt_mode.evaluate()
+    assert calls == []  # the reduce tier checks the close budget before preempting
+    assert any("risk reduce NVDA suppressed by rate caps" in a for a in alerts)
+
+    # the same reduce condition in legacy mode has its own budget: still allowed
+    buy(engine, store, config, clock, "AMD", 100)
+    portfolio.refresh()
+    legacy = RiskEngine(store, capped, portfolio, MarketCalendar(), engine,
+                        now=clock, alert=alerts.append)
+    assert legacy.exit_preempt is None
+    legacy._closes_today = 1
+    legacy._above_since[("AMD", "reduce")] = clock() - timedelta(seconds=1801)
+    legacy.observe("AMD", "news_severity", "cluster:caps_legacy", 0.8, [])
+    portfolio.refresh()
+    legacy.evaluate()
+    sells = [o for o in store.query(type="order", limit=10000)
+             if o.payload["side"] == "sell"]
+    assert sells and sells[0].payload["quantity"] == 50.0
+    assert legacy._reduces_today == 1 and legacy._closes_today == 1

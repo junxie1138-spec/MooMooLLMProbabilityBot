@@ -25,6 +25,10 @@ roles:
     skill: research-decision
     tasks: [propose, revise, repair]
     tools: []
+  probability_forecaster:
+    skill: probability-forecaster
+    tasks: [forecast, repair]
+    tools: []
   critic:
     skill: critic
     tasks: [critique]

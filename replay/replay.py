@@ -4,11 +4,13 @@ Deletable by construction: nothing in src/moomoo_bot imports this file, it owns
 no production state, and it writes only under replay/data + replay/reports.
 Remove with:  rm -rf replay tests/test_replay_harness.py
 
-Four modes, all reusing the production components unmodified (feeds -> Laya ->
-interpretation -> triggers -> orchestrator -> validation -> execution ->
-reconciliation):
+Probability mode drives Runtime: screen -> forecast -> calibration -> EV/sizing
+-> validation -> managed brackets -> labels, with timed failure/recovery events.
+Legacy modes remain separate migration regressions:
 
-  offline   default. FakeBroker, injected clock, isolated evidence DB, scenario
+  probability offline v2 acceptance scenarios; synthetic quotes at bar closes,
+              real session/label rules, no live one-second watcher guarantee.
+  offline   legacy. FakeBroker, injected clock, isolated evidence DB, scenario
             prices/portfolio, scripted agents, deterministic failure injection.
             No network of any kind.
   bars      offline bar replay through the FULL Phase 5 runtime (runtime.Runtime
@@ -22,8 +24,7 @@ reconciliation):
 
 Limitations: scripted agents demonstrate mechanics, not model judgment; running
 historical articles against today's paper market is a runtime test, not a
-historical performance backtest; bar replays are one synthetic path, an upper
-bound on edge, not an estimate.
+historical performance backtest; bar replays test mechanics, not trading edge.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from math import isclose
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -60,9 +62,9 @@ from moomoo_bot.interpret import (
 from moomoo_bot.laya import Laya
 from moomoo_bot.orchestrator import Orchestrator
 from moomoo_bot.portfolio import PortfolioState
-from moomoo_bot.replay import BarReplay
+from moomoo_bot.replay import BarReplay, ReplayBroker
 from moomoo_bot.store.decision_log import current_state
-from moomoo_bot.store.schemas import RiskObservation, provenance_key
+from moomoo_bot.store.schemas import RiskObservation, derive_leg_client_order_id, provenance_key
 from moomoo_bot.store.store import EvidenceStore
 from moomoo_bot.triggers import TriggerEngine
 from moomoo_bot.validation import ProposalValidator
@@ -96,18 +98,25 @@ class HarnessAccountError(HarnessError):
 # -- config ---------------------------------------------------------------------
 
 
-def harness_config(overrides: dict[str, Any] | None = None) -> ConfigSnapshot:
+def harness_config(overrides: dict[str, Any] | None = None, *,
+                   engine: str = "leaderboard") -> ConfigSnapshot:
     """Production config.yaml read-only + harness-local overrides. The account
     pin is replaced in the snapshot so no harness code path can even read the
     competition id; production config on disk is never written."""
     values = ConfigManager(DEFAULT_CONFIG_PATH).current().values
     values.setdefault("broker", {})["paper_acc_id"] = HARNESS_ACCOUNT
-    for dotted, val in (overrides or {}).items():
+    mode = {"strategy.engine": engine, "probability.enabled": engine == "probability",
+            "orchestrator.research_cycle.enabled": engine == "leaderboard"}
+    for dotted, val in {**mode, **(overrides or {})}.items():
         node = values
         parts = dotted.split(".")
         for part in parts[:-1]:
             node = node.setdefault(part, {})
         node[parts[-1]] = val
+    if values["strategy"]["engine"] != engine or values["probability"]["enabled"] != (engine == "probability"):
+        raise HarnessError(f"{engine} scenario cannot switch entry engines")
+    if str(values["broker"]["paper_acc_id"]) != HARNESS_ACCOUNT:
+        raise HarnessAccountError("harness config cannot override the paper account pin")
     return ConfigSnapshot(values)
 
 
@@ -421,6 +430,7 @@ def scenario_bars(spec: dict[str, Any]) -> dict[str, list[Bar]]:
         for ticker, tspec in tickers.items():
             price = out[ticker][-1].close if out[ticker] else float(tspec.get("start", 100.0))
             rng = random.Random(f"{ticker}:{to_et(day).date().isoformat()}:{tspec.get('seed', 7)}")
+            overrides = {parse_utc(at): patch for at, patch in (tspec.get("overrides") or {}).items()}
             end = open_dt + timedelta(minutes=15)
             for r in returns:
                 if end > close_dt:
@@ -434,8 +444,11 @@ def scenario_bars(spec: dict[str, Any]) -> dict[str, list[Bar]]:
                                   + rng.uniform(-wiggle, wiggle) * price, 4)
                 vol = volume if "amp" in tspec else round(
                     float(tspec.get("volume", volume)) * rng.uniform(0.7, 1.4), 0)
-                out[ticker].append(_scenario_bar(ticker, end, open_=open_,
-                                                 close=price, volume=vol))
+                bar = _scenario_bar(ticker, end, open_=open_, close=price, volume=vol)
+                patch = overrides.get(end, {})
+                if not patch.get("missing"):
+                    fields = {k: v for k, v in patch.items() if k != "missing"}
+                    out[ticker].append(replace(bar, **fields))
                 end += timedelta(minutes=15)
     return out
 
@@ -522,6 +535,65 @@ def _bar_news(spec: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+class ProbabilityTransport:
+    def __init__(self, script: dict[str, Any]):
+        self.script = dict(script)
+        self.calls: list[tuple[str, str]] = []
+
+    def dispatch(self, role: str, task: str, context: dict[str, Any],
+                 timeout: float) -> tuple[dict[str, Any], int]:
+        self.calls.append((role, task))
+        if (role, task) == ("portfolio_manager", "risk_action"):
+            return {"acknowledged": True}, 1
+        if role != "probability_forecaster":
+            raise AssertionError(f"probability replay dispatched legacy entry role {role}/{task}")
+        if role in self.script.get("fail", []) or task in self.script.get("fail", []):
+            raise AgentError(f"harness fault: {role}/{task} unavailable")
+        if task in self.script:
+            return _resolve_evidence(self.script[task], {
+                "interpretations": [{"id": i} for i in context["evidence_ids"]]}), 40
+        probabilities = (dict(context["base_rates"]["probabilities"])
+                         if self.script.get("mirror_base") else
+                         {"target_first": 0.8, "stop_first": 0.1, "neither": 0.1})
+        return {"long_bracket": {"type": "choice", "probabilities": probabilities,
+                                 "choice": max(probabilities, key=probabilities.get)},
+                "direction": {"type": "noul", "noul": 0.7},
+                "rationale": "scripted probability fixture, not model judgment",
+                "cited_evidence_ids": list(context["evidence_ids"][:1])}, 40
+
+
+class ScenarioReplayBroker(ReplayBroker):
+    lost_response: str | None = None
+    partial_entry: float | None = None
+    quote_age_seconds: float = 0
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.submissions: list[dict[str, Any]] = []
+
+    def get_quote(self, ticker: str):
+        quote = super().get_quote(ticker)
+        return replace(quote, timestamp=quote.timestamp - timedelta(seconds=self.quote_age_seconds))
+
+    def submit_order(self, req: OrderRequest):
+        held = next((p.quantity for p in self.get_positions() if p.ticker == req.ticker), 0.0)
+        self.submissions.append({"at": to_utc_iso(self._now()), "side": req.side,
+                                 "ticker": req.ticker, "quantity": req.quantity,
+                                 "client_order_id": req.client_order_id, "held_before": held})
+        if req.side == "buy" and self.partial_entry is not None:
+            fraction, self.partial_entry = self.partial_entry, None
+            resting = replace(req, order_type="marketable_limit", limit_price=0.01)
+            super().submit_order(resting)
+            self.inject_partial_fill(req.client_order_id, req.quantity * fraction)
+            status = self.get_order_status(req.client_order_id)
+        else:
+            status = super().submit_order(req)
+        if self.lost_response == req.side:
+            self.lost_response = None
+            raise NotConnectedError("harness fault: response lost after broker accept")
+        return status
+
+
 class BarRun:
     """One bars-mode scenario: synthetic path -> real Runtime -> report + audits."""
 
@@ -532,21 +604,33 @@ class BarRun:
         if not spec.get("tickers"):
             raise HarnessError(f"scenario {self.id}: bars mode needs bars.tickers")
         self.bars = scenario_bars(spec)
-        self.config = harness_config(scenario.get("config") or {})
+        self.probability = scenario.get("mode") == "probability"
+        self.config = harness_config(scenario.get("config") or {},
+                                     engine="probability" if self.probability else "leaderboard")
         agent = scenario.get("agent") or {}
-        self.transport = BarsTransport(target=float(agent.get("target", 0.5)),
-                                       hold=bool(agent.get("hold", False)),
-                                       fail=list(agent.get("fail") or []))
+        self.transport = (ProbabilityTransport(agent) if self.probability else
+                          BarsTransport(target=float(agent.get("target", 0.5)),
+                                        hold=bool(agent.get("hold", False)),
+                                        fail=list(agent.get("fail") or [])))
         self.replay = BarReplay(self.bars, config=self.config,
                                 news=_bar_news(scenario.get("news") or []),
                                 transport=self.transport,
-                                instruments=scenario.get("instruments"))
+                                instruments=scenario.get("instruments"),
+                                start_at=parse_utc(scenario["start_at"]) if scenario.get("start_at") else None,
+                                broker_type=ScenarioReplayBroker)
+        self.events: dict[datetime, list[dict[str, Any]]] = {}
+        for event in scenario.get("events") or []:
+            at = parse_utc(event["at"])
+            if not self.replay.clock() <= at <= self.replay.boundaries[-1]:
+                raise HarnessError(f"event {at} is outside the replay window")
+            self.events.setdefault(at, []).append(event)
+        self.event_results: list[dict[str, Any]] = []
         self._seed(scenario.get("seed") or {})
 
     def _seed(self, seed: dict[str, Any]) -> None:
         """Pre-run state: holdings bought at the first bar, and risk observations
         stamped at the first boundary so the risk engine sees them on tick 1."""
-        first = self.replay.boundaries[0]
+        first = self.replay.clock()
         for pos in seed.get("positions") or []:
             self.replay.broker.submit_order(OrderRequest(
                 ticker=str(pos["ticker"]), side="buy", quantity=float(pos["quantity"]),
@@ -563,11 +647,53 @@ class BarRun:
                                      effective_at=first, recorded_at=first)
 
     def run(self) -> dict[str, Any]:
-        report = self.replay.run()
+        self.startup = self.replay.runtime.start()
+        times = set(self.replay.boundaries) | set(self.events)
+        if self.probability:
+            for boundary in self.replay.boundaries:
+                close = self.replay.calendar.session(to_et(boundary).date()).close_dt()
+                if close is not None:
+                    buffer = close - timedelta(minutes=float(self.config.get(
+                        "probability.session_exit_buffer_minutes", 5)))
+                    if self.replay.clock() <= buffer <= self.replay.boundaries[-1]:
+                        times.add(buffer)
+        for at in sorted(times):
+            self.replay.clock.set(at)
+            for event in self.events.get(at, []):
+                self._event(event)
+            self.replay.step(at)
+        if self.probability:
+            self.replay.runtime.probability_runner.label_pending(now=self.replay.clock())
+        report = self.replay.report()
         report["agent_calls"] = len(self.transport.calls)
         report["audits"] = self.audits(report)
         report["reasons"] = self._reasons()
+        report["events"] = self.event_results
         return report
+
+    def _event(self, event: dict[str, Any]) -> None:
+        runtime = self.replay.runtime
+        action = event["action"]
+        result = None
+        if action == "restart":
+            result = self.replay.restart()
+        elif action in ("pause", "resume", "flatten", "kill"):
+            result = getattr(runtime.controls, action)(operator="replay")
+        elif action == "agent":
+            self.transport.script = dict(event["script"])
+        elif action == "broker":
+            fields = event["set"]
+            if set(fields) - {"lost_response", "partial_entry", "quote_age_seconds"}:
+                raise HarnessError("unknown replay broker fault")
+            if "partial_entry" in fields and not 0 < fields["partial_entry"] < 1:
+                raise HarnessError("partial_entry must be between zero and one")
+            for key, value in fields.items():
+                setattr(self.replay.broker, key, value)
+        elif action == "risk":
+            self._seed({"risk_observations": event["observations"]})
+        else:
+            raise HarnessError(f"unknown runtime event {action!r}")
+        self.event_results.append({**event, "result": result})
 
     def _reasons(self) -> list[str]:
         store = self.replay.store
@@ -575,7 +701,11 @@ class BarRun:
                    for t in store.query(type="decision_transition", limit=100000)]
         reasons += [t.payload.get("reason", "")
                     for t in store.query(type="order_transition", limit=100000)]
-        # risk/pipeline notifications land in the notifier's log, not the decision log
+        reasons += [str(g.get("reason") or g.get("reasons") or "")
+                    for r in store.query(type="forecast", limit=-1)
+                    for g in r.payload.get("gate_trace") or [] if not g["passed"]]
+        reasons += [str(r.payload.get("reason") or r.payload.get("warning") or "")
+                    for r in store.query(type="extraction", limit=-1)]
         return reasons + list(self.replay.runtime.notifier.sent)
 
     def entry_triggers(self) -> list[dict[str, Any]]:
@@ -589,6 +719,8 @@ class BarRun:
     def audits(self, report: dict[str, Any]) -> dict[str, bool]:
         """Leaderboard/risk invariants read back from the evidence store — the
         scenario declares which ones must hold via expect.audits."""
+        if self.probability:
+            return self._probability_audits(report)
         store = self.replay.store
         triggers = self.entry_triggers()
         cap = float(self.config.get("leaderboard.sizing.max_target_weight", 0.08))
@@ -623,6 +755,87 @@ class BarRun:
             r.payload.get("provenance", "").endswith(":leaderboard_news")
             for r in store.query(type="risk_observation", limit=100000))
         return out
+
+    def _probability_audits(self, report: dict[str, Any]) -> dict[str, bool]:
+        store = self.replay.store
+        probability = report["probability"]
+        forecasts = {r.id: r.payload for r in store.query(type="forecast", limit=-1)}
+        trades = {t["trade_id"]: t for t in probability["trades"]}
+        orders = store.query(type="order", limit=-1)
+        intents = {r.payload["client_order_id"]: r for r in store.query(type="order_intent", limit=-1)}
+        sequence = {r.id: i for i, r in enumerate(reversed(store.query(limit=-1)))}
+        buys = [r.payload for r in orders if r.payload["side"] == "buy"]
+        linked = all(o.get("leg") == "entry" and o.get("trade_id") in trades
+                     and trades[o["trade_id"]]["forecast_id"] in forecasts for o in buys)
+        valid = linked and all(
+            forecasts[trades[o["trade_id"]]["forecast_id"]]["action"] == "buy"
+            and all(g["passed"] for g in forecasts[trades[o["trade_id"]]["forecast_id"]]["gate_trace"])
+            for o in buys)
+        per_bar: dict[str, int] = {}
+        per_session: dict[str, int] = {}
+        for rec in orders:
+            if rec.payload.get("leg") != "entry":
+                continue
+            at = to_utc_iso(max(b.end for b in self.bars[rec.payload["ticker"]]
+                               if b.end <= rec.recorded_at))
+            day = to_et(rec.recorded_at).date().isoformat()
+            per_bar[at] = per_bar.get(at, 0) + 1
+            per_session[day] = per_session.get(day, 0) + 1
+        selection_ok = True
+        for step in self.replay.steps:
+            bar = step.get("bar_close", {}).get("probability", {})
+            candidates = bar.get("candidates", [])
+            selection_ok &= len(candidates) <= self.config.get("probability.candidates.max_forecasts_per_bar", 5)
+            selection_ok &= all(f["ticker"] in candidates for f in bar.get("forecasts", []))
+        sizing_ok = True
+        for f in forecasts.values():
+            if f["action"] != "buy":
+                continue
+            size = f["sizing"]
+            sizing_ok &= bool(size) and not size.get("blocked", True)
+            if size:
+                sizing_ok &= isclose(size["actual_risk_usd"], size["actual_notional"] * f["sl_bp"] / 10000)
+                sizing_ok &= size["actual_notional"] <= size["raw_notional"] + 1e-8
+                sizing_ok &= all(size["actual_notional"] <= room + 1e-8
+                                 for room in size["headroom_notional"].values())
+        return {
+            "single_probability_entry_path": valid and not self.entry_triggers(),
+            "no_legacy_entry_calls": all(role == "probability_forecaster"
+                or (role, task) == ("portfolio_manager", "risk_action")
+                for role, task in self.transport.calls),
+            "candidate_cap": selection_ok,
+            "max_entries_per_bar": all(n <= self.config.get("probability.sizing.max_entries_per_bar", 1)
+                                       for n in per_bar.values()),
+            "max_entries_per_session": all(n <= self.config.get("probability.sizing.max_entries_per_session", 10)
+                                           for n in per_session.values()),
+            "risk_sizing_reconciles": bool(buys) and sizing_ok,
+            "leg_identity": all(o.payload["client_order_id"] in intents
+                and o.payload["client_order_id"] == derive_leg_client_order_id(
+                    o.payload["trade_id"], o.payload["leg"],
+                    intents[o.payload["client_order_id"]].payload["attempt"])
+                for o in orders if o.payload.get("trade_id")),
+            "write_ahead_intents": all(o.payload["client_order_id"] in intents
+                and sequence[intents[o.payload["client_order_id"]].id] < sequence[o.id]
+                for o in orders),
+            "sells_capped_to_broker": all(s["quantity"] <= s["held_before"] + 1e-8
+                for s in self.replay.broker.submissions if s["side"] == "sell"),
+            "all_brackets_closed": bool(trades) and all(t["state"] == "closed" for t in trades.values())
+                                   and not report["positions"],
+            "labels_complete": bool(forecasts) and probability["pending_labels"] == 0,
+            "no_overdue_labels": probability["overdue_labels"] == 0,
+            "no_buy_fills": not any(f["side"] == "buy" for f in report["fill_detail"]),
+            "no_runtime_errors": not report["runtime_errors"],
+            "cash_floor_held": report["min_cash_pct"] >= self.config.get("leaderboard.cash.hard_floor_pct", 0.15) - 1e-9,
+        }
+
+    def trace(self, report: dict[str, Any]) -> dict[str, Any]:
+        return {"scenario": self.id, "engine": report["engine"],
+                "config_hash": self.replay.config.hash, "config": self.replay.config.as_dict(),
+                "startup": self.startup, "events": self.event_results,
+                "steps": self.replay.steps, "agent_calls": self.transport.calls,
+                "broker_submissions": self.replay.broker.submissions,
+                "records": self.replay.probability_trace() if self.probability else {},
+                "entry_triggers": self.entry_triggers(), "summary": report}
 
     def close(self) -> None:
         self.replay.close()
@@ -1078,7 +1291,7 @@ def check_expectations(expect: dict[str, Any], summary: dict[str, Any]) -> list[
         if key == "audits":
             observed = summary.get("audits") or {}
             for name, flag in wanted.items():
-                ok = bool(observed.get(name)) == bool(flag)
+                ok = name in observed and observed[name] == flag
                 out.append({"key": f"audit {name}", "expected": flag,
                             "observed": observed.get(name), "pass": ok})
             continue
@@ -1093,20 +1306,20 @@ def check_expectations(expect: dict[str, Any], summary: dict[str, Any]) -> list[
             ok = all(observed.get(k, 0) >= v for k, v in wanted.items())
             out.append({"key": key, "expected": wanted, "observed": observed, "pass": ok})
             continue
-        # numeric bounds: "min_cash_pct>=" / "fills<=" style keys
         op = next((s for s in (">=", "<=") if key.endswith(s)), None)
+        base = key[:-2] if op else key
+        observed: Any = summary
+        for part in base.split("."):
+            observed = observed.get(part) if isinstance(observed, dict) else None
         if op:
-            base = key[:-2]
-            observed = summary.get(base)
             ok = observed is not None and (observed >= wanted if op == ">="
                                            else observed <= wanted)
             out.append({"key": key, "expected": wanted, "observed": observed, "pass": bool(ok)})
             continue
-        if key not in summary:
+        if observed is None:
             out.append({"key": key, "expected": wanted, "observed": None,
-                        "pass": False, "note": "unknown expectation key"})
+                        "pass": False, "note": "unknown expectation key or null value"})
             continue
-        observed = summary[key]
         if key == "cash":
             ok = abs(float(observed) - float(wanted)) < 0.01
         elif key in ("positions", "filled_qty"):
@@ -1234,19 +1447,29 @@ def _run_scenarios(selected: list[dict[str, Any]], *, mode: str, max_orders: int
 
 
 def render_bars_report(results: list[dict[str, Any]]) -> str:
-    lines = ["moomoo-bot replay harness — mode=bars (full Phase 5 runtime, synthetic bars)",
+    lines = ["moomoo-bot replay harness — full Runtime, synthetic bars (offline)",
              f"run at {to_utc_iso(now_utc())}", ""]
     for result in results:
         verdict = "PASS" if result["failed"] == 0 else "FAIL"
         s = result["summary"]
         lines.append(f"=== {result['scenario']} [{verdict}] "
                      f"({result['failed']} failed / {result['checked']} checked) ===")
+        lines.append(f"engine={s['engine']} config={s['config_hash']}")
+        if s.get("probability") is not None:
+            p = s["probability"]
+            lines.append(f"objective={p['objective']} forecasts={p['forecasts']} "
+                         f"actions={p['forecast_actions']} labels={p['labels']} "
+                         f"pending={p['pending_labels']} overdue={p['overdue_labels']}")
+            lines.append(f"trades={p['trades_by_state']} fits={p['calibration_fits']} "
+                         f"gate_failures={p['gate_failures']}")
+            lines.append(f"forecast skill (not P&L): {p['calibration']}")
         lines.append(f"bars={s['bars']} days={s['days']} tickers={s['tickers']} "
                      f"capital={s['capital']:.0f} final_equity={s['final_equity']:.2f}")
         lines.append(f"orders={s['orders']} fills={s['fills']} decisions={s['decisions']} "
                      f"kinds={s['decision_kinds']} agent_calls={s['agent_calls']}")
         lines.append(f"cash avg={s['avg_cash_pct']:.3f} min={s['min_cash_pct']:.3f} "
                      f"max_single={s['max_single_pct']:.3f}")
+        lines.append(s["limitation"])
         lines.append("expected vs observed:")
         for check in result["checks"]:
             mark = "PASS" if check["pass"] else "FAIL"
@@ -1257,29 +1480,32 @@ def render_bars_report(results: list[dict[str, Any]]) -> str:
         lines.append("")
     failed = sum(r["failed"] for r in results)
     lines.append(f"{len(results)} scenario(s), {failed} failed expectation(s)")
-    lines.append("Scripted agents demonstrate mechanics, not model judgment. One synthetic "
-                 "path through the live code — an upper bound on edge, not an estimate.")
+    lines.append("Scripted agents and relaxed fixture gates test mechanics, not model skill "
+                 "or trading edge. Live broker capability and polling tests remain separate.")
     lines.append(f"Reports: {REPORT_DIR}")
     lines.append("Remove this harness with: rm -rf replay tests/test_replay_harness.py")
     return "\n".join(lines)
 
 
 def _run_bar_scenarios(selected: list[dict[str, Any]], *, report_name: str) -> int:
+    if not selected:
+        raise HarnessError("no runtime scenarios selected")
     results = []
     for scenario in selected:
+        if not scenario.get("expect"):
+            raise HarnessError(f"scenario {scenario['id']} declares no expectations")
         run = BarRun(scenario)
         try:
             summary = run.run()
-            trace = {"scenario": run.id, "config_hash": run.config.hash,
-                     "boundaries": [to_utc_iso(b) for b in run.replay.boundaries],
-                     "entry_triggers": run.entry_triggers(),
-                     "fill_detail": summary.get("fill_detail"),
-                     "audits": summary.get("audits"),
-                     "equity_curve": summary.get("equity_curve"),
-                     "vs_control": summary.get("vs_control")}
+            trace = run.trace(summary)
         finally:
             run.close()
         checks = check_expectations(scenario.get("expect") or {}, summary)
+        if run.probability:
+            checks += check_expectations({"audits": {name: True for name in (
+                "single_probability_entry_path", "no_legacy_entry_calls", "candidate_cap",
+                "max_entries_per_bar", "max_entries_per_session", "leg_identity",
+                "write_ahead_intents", "sells_capped_to_broker", "no_runtime_errors")}}, summary)
         results.append({"scenario": run.id, "summary": summary, "trace": trace,
                         "checks": checks, "failed": sum(1 for c in checks if not c["pass"]),
                         "checked": len(checks)})
@@ -1334,7 +1560,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (("list", "list scenario ids"),
                             ("run", "offline replay (default; no network, no orders)"),
-                            ("bars", "offline bar replay through the full Phase 5 runtime"),
+                            ("bars", "legacy leaderboard runtime regression (offline)"),
+                            ("probability", "v2 probability runtime acceptance replay (offline)"),
                             ("preflight", "read-only MCP account/quote check; never orders"),
                             ("paper", "live MCP paper execution on 5828025 (explicit)")):
         p = sub.add_parser(name, help=help_text)
@@ -1356,9 +1583,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "preflight":
         return _preflight(args.account)
-    if args.command == "bars":
-        selected = _select(getattr(args, "scenario", None), scenarios, "bars")
-        return _run_bar_scenarios(selected, report_name="bars")
+    if args.command in ("bars", "probability"):
+        selected = _select(getattr(args, "scenario", None), scenarios, args.command)
+        return _run_bar_scenarios(selected, report_name=args.command)
     selected = _select(getattr(args, "scenario", None), scenarios,
                        "paper" if args.command == "paper" else "offline")
     if args.command == "paper":

@@ -23,6 +23,7 @@ from moomoo_bot.measurement import (
     write_analysis_plan,
 )
 from moomoo_bot.store.decision_log import create_decision
+from moomoo_bot.store.schemas import Trade
 from moomoo_bot.store.store import EvidenceStore
 
 D1 = datetime(2026, 11, 16, 10, 0, tzinfo=ET)  # Monday
@@ -295,6 +296,39 @@ def test_digest_scoped_to_window(store):
     assert dg["n_decisions"] == 1
     assert dg["decisions_by_lane"] == {"fast": 1}
     assert dg["trading_days"] == 1
+
+
+def test_digest_probability_trades_scoped_to_window(store):
+    config = make_config()
+    cal = MarketCalendar()
+    week = date(2026, 11, 16)
+    sep = datetime(2026, 9, 1, 11, 0, tzinfo=ET)
+    store.append("trade", Trade(trade_id="t-closed", ticker="NVDA", side="buy", state="closed",
+                                entry_quantity=10.0, filled_quantity=10.0,
+                                realized_r=1.5).to_payload(),
+                 producer="bracket_manager", subject="t-closed",
+                 recorded_at=datetime(2026, 10, 5, 14, 0, tzinfo=ET))
+    store.append("trade", Trade(trade_id="t-open", ticker="AMD", side="buy", state="open",
+                                entry_quantity=5.0, filled_quantity=5.0).to_payload(),
+                 producer="bracket_manager", subject="t-open", recorded_at=sep)
+    dg = generate_digest(store, config, cal, start=week, end=week,
+                         now=lambda: datetime(2026, 11, 20, 18, 0, tzinfo=ET))
+    assert dg["probability"]["trades_by_state"] == {}
+    assert dg["probability"]["trade_mean_realized_r"] is None
+    # a state change inside the window belongs to the week although the trade opened earlier
+    opened = store.append("trade", Trade(trade_id="t-closed-now", ticker="NVDA", side="buy",
+                                         state="open", entry_quantity=10.0,
+                                         filled_quantity=10.0).to_payload(),
+                          producer="bracket_manager", subject="t-closed-now", recorded_at=sep)
+    store.append("trade", Trade(trade_id="t-closed-now", ticker="NVDA", side="buy",
+                                state="closed", entry_quantity=10.0, filled_quantity=10.0,
+                                realized_r=2.0).to_payload(),
+                 producer="bracket_manager", subject="t-closed-now", supersedes=opened,
+                 recorded_at=datetime(2026, 11, 16, 15, 0, tzinfo=ET))
+    dg = generate_digest(store, config, cal, start=week, end=week,
+                         now=lambda: datetime(2026, 11, 20, 18, 0, tzinfo=ET))
+    assert dg["probability"]["trades_by_state"] == {"closed": 1}
+    assert dg["probability"]["trade_mean_realized_r"] == pytest.approx(2.0)
 
 
 def test_token_cost_not_double_counted(store):

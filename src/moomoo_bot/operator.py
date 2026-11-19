@@ -13,7 +13,7 @@ import json
 import logging
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
@@ -160,6 +160,13 @@ class OperatorControls:
         self._last_activity = now()
         self._liveness_alerted = False
         self._session_date = calendar.trading_session_date(self._now())
+        # probability mode: flatten/kill route bracketed tickers through the
+        # trade aggregate (cancel legs, capped deterministic exit). None keeps
+        # the legacy author_exit path.
+        self.bracket_preempt: Callable[..., dict[str, Any]] | None = None
+        # tickers of brackets still tracked (e.g. a resting entry with no position
+        # yet) — kill/flatten must preempt them too or a later fill opens unprotected
+        self.bracket_tickers: Callable[[], Iterable[str]] | None = None
         # wire the shared control state into the queue and the order gate, and
         # record cycle/execution activity so a healthy session never false-alerts
         if trigger_engine is not None:
@@ -247,20 +254,34 @@ class OperatorControls:
                 f"{priority}: no portfolio snapshot — positions could not be "
                 "enumerated; flatten/exit NOT completed", "alert")
             return []
+        tickers = [p.ticker for p in snap.positions if p.quantity > 0]
+        if self.bracket_tickers is not None:
+            tickers.extend(t for t in self.bracket_tickers() if t not in tickers)
         exited = []
         skipped = []
-        for pos in snap.positions:
-            if pos.quantity <= 0:
+        for ticker in tickers:
+            pos = next((p for p in snap.positions if p.ticker == ticker), None)
+            if self.bracket_preempt is not None:
+                preempted = self.bracket_preempt(ticker, reason=reason,
+                                                 priority=priority)
+                if (preempted or {}).get("outcomes"):
+                    # non-empty: the preempt authored an exit or refused (block is
+                    # set) — it owns this ticker, never double-exit; empty: no
+                    # bracket trade, so the legacy exit below applies
+                    exited.extend(out.get("decision_id") for out
+                                  in preempted["outcomes"] if out.get("decision_id"))
+                    continue
+            if pos is None or pos.quantity <= 0:
                 continue
-            if self._execution.has_pending_exit(pos.ticker):
-                if self._execution.pending_exit_is_fragile(pos.ticker):
+            if self._execution.has_pending_exit(ticker):
+                if self._execution.pending_exit_is_fragile(ticker):
                     # a policy-cancelable sell could leave the position open;
                     # cancel it and re-author a preempting flatten exit (§13)
-                    self._execution.cancel_ticker_exits(pos.ticker, reason)
+                    self._execution.cancel_ticker_exits(ticker, reason)
                 else:
-                    skipped.append(pos.ticker)  # a reliable exit already owns this
+                    skipped.append(ticker)  # a reliable exit already owns this
                     continue
-            exited.append(self._execution.author_exit(pos.ticker, pos.quantity,
+            exited.append(self._execution.author_exit(ticker, pos.quantity,
                                                       priority=priority, reason=reason,
                                                       producer="operator"))
         self._execution.drain()

@@ -10,4 +10,5 @@ agents:
   technical_view: {enabled: false, agent_id: null, agent_version: 1, model: default, prompt_version: v1}
   portfolio_manager: {agent_id: null, agent_version: 1, model: default, prompt_version: v1}
   research_decision: {agent_id: null, agent_version: 1, model: default, prompt_version: v1}
+  probability_forecaster: {agent_id: null, agent_version: 1, model: default, prompt_version: v1}
   critic: {scope: exposure_changing, agent_id: null, agent_version: 1, model: default, prompt_version: v1}

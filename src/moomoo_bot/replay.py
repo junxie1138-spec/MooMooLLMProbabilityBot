@@ -9,8 +9,8 @@ paper account.
 It extends the two existing evaluation tools instead of replacing them:
 `measurement.VirtualBook` is the buy-and-hold control arm priced from the same
 recorded quotes, and `harness.EvalHarness` still owns the labeled news/LLM
-evaluation. A replay result is an UPPER BOUND on edge (§16): the fill model is
-pessimistic about cost but the bars are a single historical path.
+evaluation. Scripted forecasts and bar-close execution test runtime mechanics,
+not forecast skill, intrabar protection, or trading edge.
 
 No parameter change ships without a logged comparison — `compare_configs`
 appends the report, the two config hashes and the exact changed keys to
@@ -21,23 +21,24 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .bars import bar_from_payload
+from .bars import READ_ALL, newest_bars_by_end
 from .baskets import BasketManager, BasketSnapshot, resolve_baskets_path
 from .broker.fake import FakeBroker
 from .broker.rate_limit import RateLimiter
 from .broker.session import BrokerSession
 from .broker.types import Bar, BrokerError, InstrumentInfo, OrderRequest, Quote
 from .calendar import MarketCalendar
-from .clock import now_utc, to_et, to_utc_iso
+from .clock import now_utc, parse_utc, to_et, to_utc_iso
 from .config import DEFAULT_CONFIG_PATH, ConfigManager, ConfigSnapshot
 from .interpret import BudgetLedger, QcaClient, UnconfiguredTransport
-from .measurement import VirtualBook, returns_by_day, strategy_minus_control
+from .measurement import VirtualBook, generate_digest, returns_by_day, strategy_minus_control
 from .runtime import REPO_ROOT, Runtime
 from .store.store import EvidenceStore
 
@@ -112,7 +113,7 @@ class ReplayBroker(FakeBroker):
         if not bars:
             raise BrokerError(f"no completed recorded bar for {ticker}")
         return Quote(ticker=ticker, price=bars[-1].close, volume=bars[-1].volume,
-                     timestamp=self._now(), quote_type="replay_bar")
+                     timestamp=bars[-1].end, quote_type="replay_bar")
 
     def get_instrument_info(self, tickers: list[str]) -> list[InstrumentInfo]:
         self._require_up()
@@ -224,7 +225,9 @@ class BarReplay:
                  spread_bps: float | None = None,
                  slippage_bps: float | None = None,
                  fee_per_order: float | None = None,
-                 instruments: dict[str, dict] | None = None):
+                 instruments: dict[str, dict] | None = None,
+                 start_at: datetime | None = None,
+                 broker_type: type[ReplayBroker] = ReplayBroker):
         base = config if config is not None else ConfigManager(DEFAULT_CONFIG_PATH).current()
         self.bars = {t: sorted(bs, key=lambda b: b.end) for t, bs in bars.items() if bs}
         if not self.bars:
@@ -236,9 +239,12 @@ class BarReplay:
         cfg = self.config
         self.capital = float(capital if capital is not None
                              else cfg.get("universe.capital", 100_000))
-        self.boundaries = sorted({b.end for bs in self.bars.values() for b in bs})
-        self.clock = ReplayClock(self.boundaries[0])
-        self.broker = ReplayBroker(
+        self.boundaries = sorted({b.end for bs in self.bars.values() for b in bs
+                                  if start_at is None or b.end >= start_at})
+        if not self.boundaries:
+            raise ValueError("replay start_at is after the last recorded bar")
+        self.clock = ReplayClock(start_at or self.boundaries[0])
+        self.broker = broker_type(
             self.bars, cash=self.capital,
             spread_bps=float(spread_bps if spread_bps is not None
                              else cfg.get("replay.spread_bps", 5.0)),
@@ -332,10 +338,18 @@ class BarReplay:
             self.equity_curve[day] = self.broker.get_account().equity
         return report
 
+    def restart(self) -> dict[str, Any]:
+        self.runtime = Runtime(
+            self.store, self.config, self.session, calendar=self.calendar,
+            baskets=self.runtime.baskets, client=self.client, connectors={}, now=self.clock)
+        return self.runtime.start()
+
     def run(self) -> dict[str, Any]:
         self.runtime.start()
         for boundary in self.boundaries:
             self.step(boundary)
+        if self.runtime.probability_runner is not None:
+            self.runtime.probability_runner.label_pending(now=self.clock())
         return self.report()
 
     # -- report ----------------------------------------------------------------------
@@ -362,8 +376,46 @@ class BarReplay:
                 "reference_close": reference,
                 "slippage_cost": (abs(price - reference) * qty if reference else 0.0),
                 "decision_id": payload.get("decision_id"),
+                "order_id": order.id, "client_order_id": payload.get("client_order_id"),
+                "trade_id": payload.get("trade_id"), "leg": payload.get("leg"),
             })
         return sorted(out, key=lambda f: f["at"])
+
+    def probability_trace(self) -> dict[str, Any]:
+        record_types = ("bar", "quote", "feed_item", "interpretation", "leaderboard_snapshot",
+                        "base_rate_snapshot", "forecast", "forecast_label", "calibration_fit",
+                        "trade", "trade_transition", "proposal", "decision", "decision_transition",
+                        "order_intent", "order", "order_transition", "risk_observation", "extraction")
+        return {kind: [rec.as_dict() for rec in self.store.query(
+            type=kind, limit=READ_ALL, include_superseded=True)] for kind in record_types}
+
+    def probability_report(self) -> dict[str, Any]:
+        digest = generate_digest(self.store, self.config, self.calendar,
+                                 end=to_et(self.clock()).date(), now=self.clock)
+        section = digest["probability"]
+        forecasts = self.store.query(type="forecast", limit=READ_ALL)
+        labels = self.store.query(type="forecast_label", limit=READ_ALL)
+        labelled = {r.payload["forecast_id"] for r in labels}
+        pending = [r for r in forecasts if r.id not in labelled]
+        due = [r for r in pending if parse_utc(r.payload["as_of"])
+               + timedelta(minutes=r.payload["horizon_minutes"]) <= self.clock()]
+        gates: dict[str, int] = {}
+        for rec in forecasts:
+            for gate in rec.payload.get("gate_trace") or []:
+                if not gate["passed"]:
+                    name = gate["gate"]
+                    gates[name] = gates.get(name, 0) + 1
+        trades = self.runtime.brackets.trades()
+        return {**section,
+                "exit_reasons": dict(Counter(t["exit_reason"] for t in trades if t.get("exit_reason"))),
+                "unlabelable_reasons": dict(Counter(r.payload["reason"] for r in labels
+                                                   if r.payload.get("unlabelable"))),
+                "objective": self.config.get("probability.calibration.objective"),
+                "pending_labels": len(pending), "overdue_labels": len(due),
+                "gate_failures": gates,
+                "calibration_fits": len(self.store.query(type="calibration_fit", limit=READ_ALL)),
+                "trades": trades,
+                "protection": self.runtime.brackets.state()}
 
     def report(self) -> dict[str, Any]:
         days = sorted(self.equity_curve)
@@ -371,8 +423,14 @@ class BarReplay:
         decisions = self.store.query(type="decision", limit=100000)
         kinds: dict[str, int] = {}
         for rec in decisions:
-            for trigger in (rec.payload.get("trigger") or {}).get("triggers", []) or []:
-                kind = trigger.get("kind", "unknown")
+            trigger = rec.payload.get("trigger") or {}
+            triggers = trigger.get("triggers")
+            if isinstance(triggers, list) and triggers:
+                for item in triggers:
+                    kind = item.get("kind", "unknown")
+                    kinds[kind] = kinds.get(kind, 0) + 1
+            elif trigger.get("kind") is not None:
+                kind = trigger["kind"]
                 kinds[kind] = kinds.get(kind, 0) + 1
         comparison = None
         control_note = None
@@ -386,6 +444,12 @@ class BarReplay:
                 returns_by_day(control.daily_values(days[0], days[-1])))
         final = self.equity_curve[days[-1]] if days else self.broker.get_account().equity
         return {
+            "engine": "probability" if self.runtime.probability_mode else "leaderboard",
+            "probability": self.probability_report() if self.runtime.probability_mode else None,
+            "runtime_errors": [s["bar_close"]["error"] for s in self.steps
+                               if "error" in s.get("bar_close", {})],
+            "positions": {p.ticker: p.quantity for p in self.broker.get_positions()},
+            "blocked_tickers": sorted(self.runtime.execution.blocked_tickers),
             "bars": len(self.boundaries), "days": len(days),
             "start": days[0].isoformat() if days else None,
             "end": days[-1].isoformat() if days else None,
@@ -407,8 +471,9 @@ class BarReplay:
             "fill_model": {"spread_bps": self.broker.spread_bps,
                            "slippage_bps": self.broker.slippage_bps,
                            "fee_per_order": self.broker.fee_per_order},
-            "limitation": "one historical path, whole shares, no queue position or "
-                          "partial-fill modeling — an upper bound on edge, not an estimate",
+            "limitation": "synthetic/recorded bar-close quotes, not an intrabar price path; "
+                          "no live one-second watcher, broker protection, queue position or "
+                          "partial-fill timing verification; not an estimate of trading edge",
         }
 
     def close(self) -> None:
@@ -495,12 +560,14 @@ def recorded_bars(store: EvidenceStore, tickers: Iterable[str], *,
                   now: datetime | None = None,
                   limit: int = 100000) -> dict[str, list[Bar]]:
     """Read the bars a live session already persisted, so a replay reproduces
-    exactly what the runtime saw — no re-fetch, no look-ahead beyond `now`."""
+    exactly what the runtime saw — no re-fetch, no look-ahead beyond `now`.
+    Each bar end appears once, at its newest adjustment epoch, ascending.
+    `limit` is applied AFTER epoch dedupe (the last N bars), mirroring
+    BarRecorder.completed: a stale-epoch backfill can never fill the window."""
     now = now or now_utc()
     out: dict[str, list[Bar]] = {}
     for ticker in tickers:
-        bars = [bar_from_payload(rec.payload)
-                for rec in store.query(type="bar", subject=ticker, until=now, limit=limit)]
-        out[ticker] = sorted((b for b in bars if b.completed and b.end <= now),
-                             key=lambda b: b.end)
+        recs = store.query(type="bar", subject=ticker, until=now, limit=READ_ALL)
+        bars = newest_bars_by_end(recs, now=now)
+        out[ticker] = bars[-limit:] if limit > 0 else []
     return out

@@ -2,6 +2,7 @@
 fake broker and the live-captured payload shape, and additive schema invariants.
 """
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -11,6 +12,7 @@ from moomoo_bot.bars import (
     bar_from_payload,
     bar_record_id,
     bar_to_payload,
+    common_adjustment_epoch,
     in_regular_session,
     is_stale,
 )
@@ -144,6 +146,102 @@ def test_restart_does_not_duplicate_or_lose_bars():
     assert len(again.completed("NVDA", now=NOW)) == 26
 
 
+# -- adjustment epochs: the read path is epoch-aware (S1.4) ----------------------
+
+def test_completed_prefers_the_newest_adjustment_epoch():
+    now0 = DAY.replace(hour=15, minute=0)
+    now1 = DAY.replace(hour=15, minute=30)
+    rec, _, _ = recorder(now=now1)
+    ends = [DAY.replace(hour=10, minute=m) for m in (0, 15, 30)]
+    epoch0 = [bar("NVDA", end, close=100.0) for end in ends]
+    epoch1 = [replace(b, open=b.open / 2, high=b.high / 2, low=b.low / 2,
+                      close=b.close / 2, adjustment_epoch=1) for b in epoch0]
+    assert len(rec.record("NVDA", epoch0, now=now0)) == 3
+    assert len(rec.record("NVDA", epoch1, now=now1)) == 3
+    got = rec.completed("NVDA", now=now1)
+    assert [b.end for b in got] == ends
+    assert {b.adjustment_epoch for b in got} == {1}
+    assert {b.close for b in got} == {50.0}
+    assert common_adjustment_epoch(got) == 1
+    latest = rec.latest("NVDA", now=now1)
+    assert (latest.end, latest.adjustment_epoch, latest.close) == (ends[-1], 1, 50.0)
+    fresh = rec.fresh("NVDA", now=ends[-1] + timedelta(minutes=5))
+    assert fresh.adjustment_epoch == 1 and fresh.close == 50.0
+
+
+def test_full_session_recorded_under_two_epochs_yields_one_bar_per_end():
+    rec, _, _ = recorder()
+    old = session_bars("NVDA", DAY)
+    new = [replace(b, close=b.close / 2, adjustment_epoch=1) for b in old]
+    rec.record("NVDA", old, now=DAY.replace(hour=15, minute=0))
+    rec.record("NVDA", new, now=NOW)
+    got = rec.completed("NVDA", now=NOW)
+    assert [b.end for b in got] == [b.end for b in old]
+    assert len({b.end for b in got}) == 26
+    assert {b.adjustment_epoch for b in got} == {1}
+    assert [b.close for b in got] == [b.close for b in new]
+
+
+def test_limit_is_applied_after_epoch_dedupe():
+    rec, _, _ = recorder()
+    old = session_bars("NVDA", DAY)
+    new = [replace(b, close=b.close / 2, adjustment_epoch=1) for b in old]
+    rec.record("NVDA", old, now=DAY.replace(hour=15, minute=0))
+    rec.record("NVDA", new, now=NOW)
+    got = rec.completed("NVDA", limit=2, now=NOW)
+    assert [b.end for b in got] == [b.end for b in old][-2:]
+    assert all(b.adjustment_epoch == 1 for b in got)
+
+
+def test_window_spanning_epochs_has_no_common_epoch():
+    now0 = DAY.replace(hour=15, minute=0)
+    now1 = DAY.replace(hour=15, minute=30)
+    rec, _, _ = recorder(now=now1)
+    ends = [DAY.replace(hour=10, minute=m) for m in (0, 15, 30)]
+    epoch0 = [bar("NVDA", end) for end in ends]
+    epoch1 = [replace(b, adjustment_epoch=1) for b in epoch0[1:]]
+    rec.record("NVDA", epoch0, now=now0)
+    rec.record("NVDA", epoch1, now=now1)
+    got = rec.completed("NVDA", now=now1)
+    assert [b.adjustment_epoch for b in got] == [0, 1, 1]
+    assert common_adjustment_epoch(got) is None
+
+
+def test_record_id_returns_the_newest_epoch_record():
+    now0 = DAY.replace(hour=15, minute=0)
+    now1 = DAY.replace(hour=15, minute=30)
+    rec, st, _ = recorder(now=now1)
+    end = DAY.replace(hour=10, minute=0)
+    old = bar("NVDA", end, close=100.0)
+    new = replace(old, close=50.0, adjustment_epoch=1)
+    rec.record("NVDA", [old], now=now0)
+    rec.record("NVDA", [new], now=now1)
+    rid = rec.record_id("NVDA", end)
+    assert rid == bar_record_id("NVDA", end, 1, 1)
+    assert st.get(rid).payload["close"] == 50.0
+    assert rec.record_id("NVDA", end - timedelta(minutes=15)) is None
+
+
+def test_late_epoch0_backfill_cannot_override_the_newest_epoch():
+    # Epoch 1 is recorded FIRST; the stale epoch-0 backfill arrives later and is
+    # therefore the newest-recorded row. Both read paths must still pick epoch 1.
+    now1 = DAY.replace(hour=15, minute=0)
+    now0 = DAY.replace(hour=15, minute=30)
+    rec, _, _ = recorder(now=now0)
+    ends = [DAY.replace(hour=10, minute=m) for m in (0, 15, 30)]
+    epoch1 = [replace(bar("NVDA", end, close=100.0), close=50.0, adjustment_epoch=1)
+              for end in ends]
+    epoch0 = [bar("NVDA", end, close=100.0) for end in ends]
+    assert len(rec.record("NVDA", epoch1, now=now1)) == 3
+    assert len(rec.record("NVDA", epoch0, now=now0)) == 3
+    got = rec.completed("NVDA", now=now0)
+    assert [b.end for b in got] == ends
+    assert {b.adjustment_epoch for b in got} == {1}
+    assert {b.close for b in got} == {50.0}
+    assert rec.record_id("NVDA", ends[0]) == bar_record_id("NVDA", ends[0], 1, 1)
+    assert rec.record_id("NVDA", ends[0]) != bar_record_id("NVDA", ends[0], 1, 0)
+
+
 def test_bar_record_roundtrip_keeps_the_envelope():
     rec, st, _ = recorder()
     original = session_bars("NVDA", DAY)[0]
@@ -167,7 +265,10 @@ def test_payload_is_json_native():
 def test_schema_addition_is_additive_only():
     assert RECORD_TYPES[:len(LEGACY_TYPES)] == LEGACY_TYPES
     assert set(RECORD_TYPES) - set(LEGACY_TYPES) == {
-        "bar", "leaderboard_snapshot", "correlation_snapshot", "digest"}
+        "bar", "leaderboard_snapshot", "correlation_snapshot", "digest",
+        # v2 probability-entry types (plan S1, PRD §13.1)
+        "forecast", "forecast_label", "base_rate_snapshot", "calibration_fit",
+        "trade", "trade_transition"}
     st = store()
     for rtype in ("bar", "leaderboard_snapshot", "correlation_snapshot", "digest"):
         rid = st.append(rtype, {"ticker": "NVDA"}, producer="test", subject="NVDA",

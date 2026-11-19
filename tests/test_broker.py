@@ -68,6 +68,13 @@ def test_duplicate_client_id_rejected():
         s.submit_order(req)
 
 
+def test_order_request_linkage_fields_default_to_legacy_values():
+    req = OrderRequest("NVDA", "buy", 1, "market", "c1")
+    assert req.trade_id is None and req.leg is None
+    assert req.trigger_price is None and req.trigger_basis is None
+    assert req.protection_mode is None and req.reduce_only is False
+
+
 def test_duplicate_gate_failure_mode_detectable():
     # gate-2 fail world: duplicates NOT rejected — S11 must reconcile instead.
     # Both submissions must survive (keyed by broker id) even though each fill

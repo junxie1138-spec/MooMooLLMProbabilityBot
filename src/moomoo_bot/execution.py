@@ -26,7 +26,7 @@ from .competition import CompetitionGuard
 from .config import ConfigSnapshot
 from .portfolio import PortfolioState
 from .store.decision_log import append_transition, create_decision, current_state
-from .store.schemas import OrderIntent, derive_client_order_id
+from .store.schemas import OrderIntent, derive_client_order_id, derive_leg_client_order_id
 from .store.store import EvidenceStore, Record
 from .validation import ProposalValidator
 
@@ -365,7 +365,9 @@ class ExecutionEngine:
             "order", {"client_order_id": coid, "decision_id": did, "ticker": ticker,
                       "side": "sell", "quantity": quantity, "order_type": "market",
                       "initial_state": "created", "queued_moo": True, "attempt": attempt,
-                      "priority": item.get("priority")},
+                      "priority": item.get("priority"),
+                      "trade_id": None, "leg": None, "trigger_price": None,
+                      "trigger_basis": None, "protection_mode": None, "reduce_only": False},
             producer="execution", subject=coid, recorded_at=self._now(),
             links=[{"rel": "decision", "id": did}])
         self._moo_queue.append({"decision_id": did, "order_id": oid, "ticker": ticker,
@@ -417,23 +419,148 @@ class ExecutionEngine:
                    if r.payload.get("decision_id") == did]
         return max((r.payload["attempt"] for r in intents), default=0) + 1
 
+    def _next_attempt_for_leg(self, trade_id: str, leg: str) -> int:
+        intents = [r for r in self._store.query(type="order_intent", limit=10000)
+                   if r.payload.get("trade_id") == trade_id
+                   and r.payload.get("leg") == leg]
+        return max((r.payload["attempt"] for r in intents), default=0) + 1
+
+    def block_ticker(self, ticker: str, reason: str = "") -> None:
+        """Block new entries for a ticker until reconciliation clears it."""
+        if ticker and ticker not in self._blocked_tickers:
+            self._blocked_tickers.add(ticker)
+            log.warning("entries blocked for %s: %s", ticker, reason or "unreconciled state")
+
+    def unblock_ticker(self, ticker: str) -> None:
+        self._blocked_tickers.discard(ticker)
+
+    def submit_leg(self, *, trade_id: str, leg: str, ticker: str, side: str,
+                   quantity: float, reference_price: float, reason: str,
+                   priority: str = "risk", order_type: str = "market",
+                   limit_price: float | None = None, trigger_price: float | None = None,
+                   trigger_basis: str | None = None,
+                   protection_mode: str | None = "managed",
+                   reduce_only: bool = False,
+                   extra_trigger: dict | None = None) -> dict:
+        """Deterministic bracket-leg submission (§12.3–12.4).
+
+        Creates its own approved decision (bracket legs are system-authored,
+        never agent proposals) and then uses the SAME intent ledger, order
+        record, and unknown-state handling as every other order. The intent is
+        flushed before the broker call; a lost response is `unknown`, never a
+        blind retry.
+        """
+        if leg not in ("entry", "stop", "target", "time_exit"):
+            raise ValueError(f"bad leg {leg!r}")
+        if quantity <= 0:
+            return {"outcome": "no_quantity"}
+        if not self._ready:
+            return {"outcome": "recovery_pending"}
+        if priority == "entry" and ticker in self._blocked_tickers:
+            return {"outcome": "blocked_unknown"}
+        if (priority == "entry" and self.control_state is not None
+                and self.control_state.entries_blocked()):
+            return {"outcome": "paused"}
+        did = create_decision(
+            self._store, producer="bracket_manager",
+            trigger={"kind": priority, "reason": reason, "trade_id": trade_id,
+                     "leg": leg, **(extra_trigger or {})},
+            config_snapshot=self._config.as_dict(), evidence_ids=[], ticker=ticker,
+            recorded_at=self._now())
+        for state in ("validated", "risk_checked", "approved"):
+            self._transition(did, state, actor="bracket_manager",
+                             reason=f"deterministic bracket leg: {reason}")
+        attempt = self._next_attempt_for_leg(trade_id, leg)
+        coid = derive_leg_client_order_id(trade_id, leg, attempt)
+        expires_at = self._now() + timedelta(seconds=self._ttl)
+        snapshot = self._portfolio.snapshot() if self._portfolio is not None else None
+        outcome = self._place_order(
+            did, ticker, side, quantity, snapshot, expires_at,
+            {"priority": priority}, attempt=attempt,
+            leg_ctx={"trade_id": trade_id, "leg": leg, "order_type": order_type,
+                     "limit_price": limit_price, "reference_price": reference_price,
+                     "trigger_price": trigger_price, "trigger_basis": trigger_basis,
+                     "protection_mode": protection_mode, "reduce_only": reduce_only})
+        return {"outcome": outcome, "decision_id": did, "client_order_id": coid,
+                "attempt": attempt}
+
+    def cancel_client_order(self, client_order_id: str, reason: str) -> bool:
+        """Cancel one order through the broker; True only when accepted."""
+        order = next(iter(self._store.query(type="order", subject=client_order_id,
+                                            limit=1)), None)
+        if order is None:
+            return False
+        return self._cancel(order, reason)
+
+    def leg_status(self, trade_id: str, leg: str) -> dict | None:
+        """Latest local order state for one bracket leg (attempts are attempts)."""
+        intents = [r for r in self._store.query(type="order_intent", limit=10000)
+                   if r.payload.get("trade_id") == trade_id
+                   and r.payload.get("leg") == leg]
+        if not intents:
+            return None
+        coid = intents[0].payload["client_order_id"]  # query is newest-first
+        order = next(iter(self._store.query(type="order", subject=coid, limit=1)), None)
+        if order is None:
+            return None
+        transitions = self._store.query(type="order_transition", subject=order.id,
+                                        limit=10000)
+        filled = max((float(t.payload.get("filled_qty") or 0.0) for t in transitions),
+                     default=0.0)
+        avg = next((t.payload.get("avg_fill_price") for t in transitions
+                    if t.payload.get("avg_fill_price") is not None), None)
+        fees = next((t.payload.get("fees") for t in transitions
+                     if t.payload.get("fees") is not None), None)
+        broker_order_id = next((t.payload.get("broker_order_id") for t in transitions
+                                if t.payload.get("broker_order_id")), None)
+        return {"order_id": order.id, "client_order_id": coid,
+                "attempt": intents[0].payload.get("attempt"),
+                "state": self._order_state(order.id), "filled_qty": filled,
+                "avg_fill_price": avg, "fees": fees,
+                "broker_order_id": broker_order_id}
+
     def _place_order(self, did: str, ticker: str, side: str, quantity: float,
                      snapshot, expires_at: datetime, item: dict, *,
-                     order_id: str | None = None, attempt: int | None = None) -> str:
-        attempt = attempt if attempt is not None else self._next_attempt(did)
-        coid = derive_client_order_id(did, attempt)
-        quote = snapshot.quotes[ticker]
-        proposal = self._store.latest("proposal", subject=did)
-        order_type = (proposal.payload.get("order_type", "market")
-                      if proposal is not None else "market")
-        limit_price = proposal.payload.get("limit_price") if proposal is not None else None
-        if order_type == "marketable_limit" and limit_price is None:
-            limit_price = quote.price
+                     order_id: str | None = None, attempt: int | None = None,
+                     leg_ctx: dict | None = None) -> str:
+        if leg_ctx is not None:
+            attempt = (attempt if attempt is not None
+                       else self._next_attempt_for_leg(leg_ctx["trade_id"], leg_ctx["leg"]))
+            coid = derive_leg_client_order_id(leg_ctx["trade_id"], leg_ctx["leg"], attempt)
+        else:
+            attempt = attempt if attempt is not None else self._next_attempt(did)
+            coid = derive_client_order_id(did, attempt)
+        quote_price = None
+        if snapshot is not None:
+            quote = snapshot.quotes.get(ticker)
+            quote_price = quote.price if quote is not None else None
+        if leg_ctx is not None:
+            order_type = leg_ctx.get("order_type", "market")
+            limit_price = leg_ctx.get("limit_price")
+            reference_price = leg_ctx.get("reference_price") or quote_price
+        else:
+            proposal = self._store.latest("proposal", subject=did)
+            order_type = (proposal.payload.get("order_type", "market")
+                          if proposal is not None else "market")
+            limit_price = proposal.payload.get("limit_price") if proposal is not None else None
+            if order_type == "marketable_limit" and limit_price is None:
+                limit_price = quote_price
+            reference_price = quote_price
+        if reference_price is None or reference_price <= 0:
+            return "no_reference_price"
         intent = OrderIntent(
             intent_id=uuid.uuid4().hex, decision_id=did, ticker=ticker, side=side,
             quantity=quantity, order_type=order_type, limit_price=limit_price,
-            client_order_id=coid, portfolio_state_version=snapshot.state_version,
-            reference_price=quote.price, expires_at=to_utc_iso(expires_at), attempt=attempt,
+            client_order_id=coid,
+            portfolio_state_version=snapshot.state_version if snapshot is not None else 0,
+            reference_price=reference_price, expires_at=to_utc_iso(expires_at),
+            attempt=attempt,
+            trade_id=leg_ctx["trade_id"] if leg_ctx else None,
+            leg=leg_ctx["leg"] if leg_ctx else None,
+            trigger_price=leg_ctx.get("trigger_price") if leg_ctx else None,
+            trigger_basis=leg_ctx.get("trigger_basis") if leg_ctx else None,
+            protection_mode=leg_ctx.get("protection_mode") if leg_ctx else None,
+            reduce_only=bool(leg_ctx.get("reduce_only", False)) if leg_ctx else False,
         )
         # write-ahead: flushed (synchronous=FULL) BEFORE any broker call (§10.1)
         intent_id = self._store.append("order_intent", intent.to_payload(),
@@ -446,7 +573,12 @@ class ExecutionEngine:
                           "side": side, "quantity": quantity, "order_type": order_type,
                           "limit_price": limit_price, "intent_id": intent_id,
                           "initial_state": "created", "queued_moo": False,
-                          "priority": item.get("priority")},
+                          "priority": item.get("priority"),
+                          "trade_id": intent.trade_id, "leg": intent.leg,
+                          "trigger_price": intent.trigger_price,
+                          "trigger_basis": intent.trigger_basis,
+                          "protection_mode": intent.protection_mode,
+                          "reduce_only": intent.reduce_only},
                 producer="execution", subject=coid, recorded_at=self._now(),
                 links=[{"rel": "decision", "id": did}, {"rel": "intent", "id": intent_id}])
         self._transition(did,"submitted", actor="execution",
@@ -456,7 +588,11 @@ class ExecutionEngine:
         try:
             status = self._session.submit_order(OrderRequest(
                 ticker=ticker, side=side, quantity=quantity, order_type=order_type,
-                client_order_id=coid, limit_price=limit_price))
+                client_order_id=coid, limit_price=limit_price,
+                trade_id=intent.trade_id, leg=intent.leg,
+                trigger_price=intent.trigger_price, trigger_basis=intent.trigger_basis,
+                protection_mode=intent.protection_mode,
+                reduce_only=intent.reduce_only))
         except NotConnectedError as exc:
             # the call may have been accepted before the response was lost:
             # unknown is a state, not a retry (§10.1)
@@ -599,12 +735,17 @@ class ExecutionEngine:
         coid = order_rec.payload["client_order_id"]
         did = order_rec.payload["decision_id"]
         try:
-            self._session.cancel_order(coid)
+            status = self._session.cancel_order(coid)
         except BrokerError as exc:
             log.warning("cancel failed for %s: %s", coid, exc)
             return False
-        self._order_transition(order_rec.id, "expired" if expired else "cancelled",
-                               actor="execution", reason=reason)
+        if status is not None:
+            # A cancel that races a partial/full fill must adopt the dealt shares
+            # from the broker status before the order is marked terminal.
+            self._apply_status(order_rec.id, did, status, actor="execution")
+        if self._order_state(order_rec.id) not in TERMINAL_ORDER_STATES:
+            self._order_transition(order_rec.id, "expired" if expired else "cancelled",
+                                   actor="execution", reason=reason)
         state = current_state(self._store, did)
         if state not in ("filled", "rejected", "abandoned", "expired"):
             self._transition(did,"expired" if expired else "abandoned",

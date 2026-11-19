@@ -1,0 +1,28 @@
+{
+  "generated_at": "2026-11-18T21:22:11.975796Z",
+  "history_bars_cap": 370,
+  "min_independent_windows": 60,
+  "min_effective_days": 20,
+  "horizons": [
+    {
+      "horizon_bars": 2,
+      "horizon_minutes": 30,
+      "tickers_measured": 0,
+      "tickers_accepted": 0,
+      "independent_windows": 0,
+      "distinct_days": 0,
+      "tickers": {}
+    },
+    {
+      "horizon_bars": 4,
+      "horizon_minutes": 60,
+      "tickers_measured": 0,
+      "tickers_accepted": 0,
+      "independent_windows": 0,
+      "distinct_days": 0,
+      "tickers": {}
+    }
+  ],
+  "tickers_with_bars": 0,
+  "store": "/Users/jay/Documents/claude projects/3HornedBull/MooMooLLMProbabilityBot/data/evidence.sqlite3"
+}

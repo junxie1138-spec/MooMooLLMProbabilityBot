@@ -23,6 +23,7 @@ from .schemas import (
     ORDER_TRANSITIONS,
     RECORD_TYPES,
     SCHEMA_VERSION,
+    TRADE_TRANSITIONS,
     SchemaError,
     validate_state_transition,
 )
@@ -141,14 +142,31 @@ class EvidenceStore:
             raise StoreError("producer required")
         rec_at = to_utc_iso(recorded_at or now_utc())
         eff_at = to_utc_iso(effective_at or recorded_at or now_utc())
-        rid = id or uuid.uuid4().hex
+        if type == "trade":
+            # Transitions resolve by the trade record id (§12.3–12.4), so the
+            # anchoring trade record's id IS its trade_id. A superseding
+            # correction keeps its own record id and links back by supersedes.
+            trade_id = payload.get("trade_id")
+            if not trade_id:
+                raise SchemaError("trade payload requires a non-empty trade_id")
+            if supersedes is None:
+                if id is not None and id != trade_id:
+                    raise StoreError(f"trade record id {id!r} must equal payload "
+                                     f"trade_id {trade_id!r}")
+                rid = trade_id
+            else:
+                rid = id or uuid.uuid4().hex
+            if subject is None:
+                subject = trade_id
+        else:
+            rid = id or uuid.uuid4().hex
         links_list = list(links or [])
         for link in links_list:
             if "rel" not in link or "id" not in link:
                 raise StoreError(f"link must have rel and id: {link!r}")
 
         if supersedes is not None:
-            if type in ("decision_transition", "order_transition"):
+            if type in ("decision_transition", "order_transition", "trade_transition"):
                 raise StoreError("transition history is never rewritten: "
                                  "corrections append new transitions, not supersedes")
             target = self.get(supersedes)
@@ -166,6 +184,8 @@ class EvidenceStore:
             subject = self._validate_decision_transition(payload, subject)
         elif type == "order_transition":
             self._validate_order_transition(payload, subject)
+        elif type == "trade_transition":
+            subject = self._validate_trade_transition(payload, subject)
 
         try:
             self._db.execute(
@@ -220,6 +240,31 @@ class EvidenceStore:
             if payload["to_state"] == budget_state and any(
                     t.payload["to_state"] == budget_state for t in history):
                 raise SchemaError(msg)
+        return subject
+
+    def _validate_trade_transition(self, payload: dict[str, Any],
+                                   subject: str | None) -> str:
+        tid = payload.get("trade_id")
+        if not tid:
+            raise SchemaError("trade_transition payload requires trade_id")
+        if subject is None:
+            subject = tid
+        if subject != tid:
+            raise StoreError("trade_transition subject must be its trade_id")
+        trade = self.get(tid)
+        if trade is None or trade.type != "trade":
+            raise StoreError(f"unknown trade {tid}")
+        self._validate_transition_fields(payload, "trade_transition")
+        history = self.query(type="trade_transition", subject=tid,
+                             include_superseded=True, limit=10000)
+        snapshot = self.latest("trade", tid) or trade
+        current = (history[0].payload["to_state"] if history
+                   else snapshot.payload.get("state", "opening"))
+        if payload["from_state"] != current:
+            raise SchemaError(f"trade_transition from_state {payload['from_state']!r} "
+                              f"does not match current state {current!r}")
+        validate_state_transition(current, payload["to_state"],
+                                  TRADE_TRANSITIONS, "trade")
         return subject
 
     def _validate_order_transition(self, payload: dict[str, Any],

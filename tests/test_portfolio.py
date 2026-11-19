@@ -145,6 +145,7 @@ def test_broker_market_state_wired_into_calendar(env):
     today = et_date(clock())
     assert calendar.session(today).is_open is True  # broker agrees with local
     fake2.get_market_state = lambda d: SessionInfo(d, is_open=False)
+    clock.advance(1)  # the per-tick memo observes a broker flip on the next tick
     assert calendar.session(today).is_open is False  # conservative closed wins
     tomorrow = today + timedelta(days=1)
     assert calendar.session(tomorrow).source == "local"  # endpoint is current-state only

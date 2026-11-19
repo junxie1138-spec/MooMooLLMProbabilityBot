@@ -23,9 +23,49 @@ log = logging.getLogger(__name__)
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "config.yaml"
 DEFAULT_SECRETS_PATH = Path(__file__).resolve().parents[2] / "config" / "secrets.yaml"
 
+STRATEGY_ENGINES = ("probability", "leaderboard")
+
 
 class ConfigError(Exception):
     pass
+
+
+def validate_config(values: dict[str, Any]) -> None:
+    """Cross-field contract (plan S1 · PRD §3.3): exactly one entry mode is
+    active. `strategy.engine` selects it; `probability.enabled` must agree, so
+    probability and the legacy rank-driven entry path can never run together."""
+    strategy = values.get("strategy", {})
+    engine = strategy.get("engine", "leaderboard") if isinstance(strategy, dict) else None
+    if engine not in STRATEGY_ENGINES:
+        raise ConfigError(f"strategy.engine must be one of {STRATEGY_ENGINES}, got {engine!r}")
+    probability = values.get("probability", {})
+    enabled = probability.get("enabled", False) if isinstance(probability, dict) else None
+    if not isinstance(enabled, bool):
+        raise ConfigError(f"probability.enabled must be a bool, got {enabled!r}")
+    if (engine == "probability") != enabled:
+        raise ConfigError(
+            "strategy.engine and probability.enabled disagree — probability mode and the "
+            "leaderboard entry path are mutually exclusive (engine=probability requires "
+            "probability.enabled=true; engine=leaderboard requires probability.enabled=false)")
+    orchestrator = values.get("orchestrator", {})
+    if not isinstance(orchestrator, dict):
+        raise ConfigError(f"orchestrator must be a mapping, got {orchestrator!r}")
+    research = orchestrator.get("research_cycle", {})
+    if not isinstance(research, dict):
+        raise ConfigError(
+            f"orchestrator.research_cycle must be a mapping, got {research!r}")
+    if "enabled" in research and not isinstance(research["enabled"], bool):
+        raise ConfigError(
+            f"orchestrator.research_cycle.enabled must be a bool, got {research['enabled']!r}")
+
+
+def research_cycle_enabled(config: "ConfigSnapshot") -> bool:
+    """S8: the discretionary research cycle is off by default in probability
+    mode; an explicit flag wins so re-enabling it is a config flip."""
+    explicit = config.get("orchestrator.research_cycle.enabled")
+    if explicit is not None:
+        return bool(explicit)
+    return config.get("strategy.engine", "leaderboard") != "probability"
 
 
 def _validate_json_native(node: Any, path: Path) -> None:
@@ -90,7 +130,19 @@ class ConfigManager:
 
     def reload(self) -> ConfigSnapshot:
         values = _load_yaml(self.path)
-        self._snapshot = ConfigSnapshot(values)
+        validate_config(values)
+        snap = ConfigSnapshot(values)
+        if self._snapshot is not None:
+            old_engine = self._snapshot.get("strategy.engine", "leaderboard")
+            new_engine = snap.get("strategy.engine", "leaderboard")
+            if new_engine != old_engine:
+                # Burn the mtime so the rejected edit is not re-read (and
+                # re-logged) on every current() call.
+                self._mtime = self.path.stat().st_mtime
+                raise ConfigError(
+                    f"strategy.engine change {old_engine!r} -> {new_engine!r} requires a "
+                    "restart — the entry path is frozen at construction")
+        self._snapshot = snap
         self._mtime = self.path.stat().st_mtime
         return self._snapshot
 

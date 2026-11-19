@@ -45,6 +45,7 @@ class Bar:
     turnover: float = 0.0
     completed: bool = False
     period_minutes: int = 15
+    adjustment_epoch: int = 0  # v2: corporate-action scale; windows never cross epochs
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,13 @@ class OrderRequest:
     limit_price: float | None = None
     time_in_force: str = "DAY"
     extended_hours: bool = False
+    # v2 bracket linkage (plan S1 · PRD §12.3/§13.4); legacy orders leave these unset
+    trade_id: str | None = None
+    leg: str | None = None
+    trigger_price: float | None = None
+    trigger_basis: str | None = None
+    protection_mode: str | None = None
+    reduce_only: bool = False
 
 
 @dataclass(frozen=True)

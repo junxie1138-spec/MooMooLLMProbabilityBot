@@ -76,6 +76,7 @@ class PortfolioState:
         self._stale_reported = False
         self._subscribed = False
         self._quote_failed: set[str] = set()
+        self._market_state_cache: tuple[datetime, date, SessionInfo | None] | None = None
         if calendar is not None:
             calendar.set_broker_provider(self._broker_market_state)
 
@@ -228,6 +229,17 @@ class PortfolioState:
     # -- calendar wiring (gate 9: endpoint reports CURRENT state only) ---------
 
     def _broker_market_state(self, d: date) -> SessionInfo | None:
-        if d != et_date(self._now()):
+        # Memoized per clock second: per-window calendars hit this callback
+        # dozens of times per bar close and each miss is a quote-bucket call.
+        # shortcut: 1s coalescing — a broker halt reported mid-second is seen
+        # on the next call after the second rolls over.
+        now = self._now()
+        if d != et_date(now):
             return None
-        return self._session.get_market_state(d)
+        tick = now.replace(microsecond=0)
+        cached = self._market_state_cache
+        if cached is not None and cached[0] == tick and cached[1] == d:
+            return cached[2]
+        info = self._session.get_market_state(d)
+        self._market_state_cache = (tick, d, info)
+        return info

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import random
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -19,6 +20,7 @@ from moomoo_bot.calendar import MarketCalendar
 from moomoo_bot.config import ConfigSnapshot
 from moomoo_bot.replay import (BarReplay, ReplayBroker, ReplayClock, changed_keys,
                                compare_configs, recorded_bars, render_comparison)
+from moomoo_bot.store.decision_log import create_decision
 from moomoo_bot.store.store import EvidenceStore
 
 pytestmark = pytest.mark.slow
@@ -200,6 +202,55 @@ def test_replay_broker_serves_only_completed_bars():
     clock.set(bars[4].end)
     assert broker.get_quote("NVDA").price == bars[4].close
     assert broker.get_account().cash == 100_000.0
+    clock.advance(minutes=5)
+    assert broker.get_quote("NVDA").timestamp == bars[4].end
+    assert broker.get_quote("NVDA").price == bars[4].close
+
+
+def test_replay_warmup_history_and_restart_preserve_store_broker_and_clock():
+    bars = session_bars("NVDA", DAY, start=100.0)
+    replay = BarReplay({"NVDA": bars}, start_at=bars[5].end)
+    try:
+        assert replay.boundaries == [b.end for b in bars[5:]]
+        replay.runtime.start()
+        assert replay.broker.get_cur_bars("NVDA") == bars[:6]
+        assert replay.store.query(type="forecast") == []
+        assert replay.store.query(type="decision") == []
+        assert replay.steps == []
+        old_runtime, ledger, broker, store = (
+            replay.runtime, replay.client.ledger, replay.broker, replay.store)
+        replay.client.ledger.debit(25)
+        replay.step(bars[5].end)
+        replay.clock.advance(minutes=1)
+        recovery = replay.restart()
+        assert replay.runtime is not old_runtime
+        assert replay.runtime.execution is not old_runtime.execution
+        assert replay.broker is broker and replay.store is store
+        assert replay.client.ledger is ledger and ledger.total_spent == 25
+        assert replay.clock() == bars[5].end + timedelta(minutes=1)
+        assert "recovery" in recovery
+    finally:
+        replay.close()
+    with pytest.raises(ValueError, match="after the last recorded bar"):
+        BarReplay({"NVDA": bars}, start_at=bars[-1].end + timedelta(seconds=1))
+
+
+def test_probability_report_exposes_caught_runtime_errors():
+    bars = session_bars("NVDA", DAY, start=100.0)[:1]
+    config = config_with(strategy__engine="probability", probability__enabled=True,
+                         orchestrator__research_cycle__enabled=False)
+    replay = BarReplay({"NVDA": bars}, config=config)
+    try:
+        replay.runtime.start()
+
+        def fail_bar_close(**kwargs):
+            raise RuntimeError("injected runtime failure")
+
+        replay.runtime.bar_close = fail_bar_close
+        replay.step(bars[0].end)
+        assert replay.report()["runtime_errors"] == ["injected runtime failure"]
+    finally:
+        replay.close()
 
 
 def test_replay_broker_has_no_price_before_the_first_bar():
@@ -342,6 +393,30 @@ def test_replay_without_news_ranks_on_bars_alone():
             ["leaderboard_entry"]
 
 
+def test_report_counts_decision_kinds_from_a_single_trigger_kind():
+    """Probability/bracket decisions carry one trigger.kind and no legacy
+    triggers list; the report's decision_kinds must still count them."""
+    bars = session_bars("NVDA", DAY, start=100.0)[:1]
+    replay = BarReplay({"NVDA": bars}, transport=ReplayTransport())
+    try:
+        snapshot = replay.config.as_dict()
+        for _ in range(3):
+            create_decision(replay.store, producer="bracket_manager",
+                            trigger={"kind": "risk", "reason": "close"},
+                            config_snapshot=snapshot, evidence_ids=[], ticker="NVDA",
+                            recorded_at=DAY)
+        create_decision(replay.store, producer="orchestrator",
+                        trigger={"lane": "fast", "triggers": [{"kind": "leaderboard_entry"},
+                                                              {"kind": "news"}]},
+                        config_snapshot=snapshot, evidence_ids=[], ticker="NVDA",
+                        recorded_at=DAY)
+        report = replay.report()
+        assert report["decisions"] == 4
+        assert report["decision_kinds"] == {"risk": 3, "leaderboard_entry": 1, "news": 1}
+    finally:
+        replay.close()
+
+
 # -- calibration comparison ---------------------------------------------------------
 
 
@@ -461,6 +536,44 @@ def test_recorded_bars_excludes_forming_and_future_bars():
     out = recorded_bars(st, ["NVDA"], now=now)
     assert [b.end for b in out["NVDA"]] == [b.end for b in bars[:5]]
     assert all(b.completed for b in out["NVDA"])
+    st.close()
+
+
+def test_recorded_bars_dedupes_each_end_to_its_newest_epoch():
+    st = store()
+    bars = session_bars("NVDA", DAY, start=100.0)[:3]
+    now0 = DAY.replace(hour=15, minute=0)
+    now1 = DAY.replace(hour=15, minute=30)
+    for b in bars:
+        st.append("bar", bar_to_payload(b, autype=1), producer="bar_recorder", subject="NVDA",
+                  effective_at=b.end, recorded_at=now0)
+    for b in bars:
+        newer = replace(b, close=b.close / 2, adjustment_epoch=1)
+        st.append("bar", bar_to_payload(newer, autype=1), producer="bar_recorder",
+                  subject="NVDA", effective_at=newer.end, recorded_at=now1)
+    out = recorded_bars(st, ["NVDA"], now=now1)["NVDA"]
+    assert [b.end for b in out] == [b.end for b in bars]
+    assert {b.adjustment_epoch for b in out} == {1}
+    assert [b.close for b in out] == [b.close / 2 for b in bars]
+    st.close()
+
+
+def test_recorded_bars_limit_applies_after_epoch_dedupe():
+    st = store()
+    bars = session_bars("NVDA", DAY, start=100.0)[:4]
+    now1 = DAY.replace(hour=15, minute=0)   # epoch 1 recorded first
+    now0 = DAY.replace(hour=15, minute=30)  # stale epoch-0 backfill lands later
+    for b in bars:
+        newer = replace(b, close=b.close / 2, adjustment_epoch=1)
+        st.append("bar", bar_to_payload(newer, autype=1), producer="bar_recorder",
+                  subject="NVDA", effective_at=newer.end, recorded_at=now1)
+    for b in bars:
+        st.append("bar", bar_to_payload(b, autype=1), producer="bar_recorder",
+                  subject="NVDA", effective_at=b.end, recorded_at=now0)
+    out = recorded_bars(st, ["NVDA"], now=now0, limit=2)["NVDA"]
+    assert [b.end for b in out] == [b.end for b in bars][-2:]
+    assert {b.adjustment_epoch for b in out} == {1}
+    assert [b.close for b in out] == [b.close / 2 for b in bars][-2:]
     st.close()
 
 

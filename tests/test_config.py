@@ -1,8 +1,37 @@
+import logging
 import time
 
 import pytest
+import yaml
 
-from moomoo_bot.config import ConfigError, ConfigManager, ConfigSnapshot, Secrets, config_hash
+from moomoo_bot.config import (
+    ConfigError,
+    ConfigManager,
+    ConfigSnapshot,
+    Secrets,
+    config_hash,
+    validate_config,
+)
+
+
+def test_validate_config_rejects_non_mapping_orchestrator_shapes():
+    with pytest.raises(ConfigError, match="orchestrator must be a mapping"):
+        validate_config({"orchestrator": False})
+    with pytest.raises(ConfigError, match="research_cycle must be a mapping"):
+        validate_config({"orchestrator": {"research_cycle": False}})
+    with pytest.raises(ConfigError):
+        validate_config({"strategy": {"engine": "leaderboard"},
+                         "probability": {"enabled": False},
+                         "orchestrator": ["research_cycle"]})
+
+
+def test_validate_config_accepts_the_documented_shapes():
+    validate_config({})
+    validate_config({"orchestrator": {}})
+    validate_config({"strategy": {"engine": "leaderboard"}, "probability": {"enabled": False},
+                     "orchestrator": {"research_cycle": {"enabled": False}}})
+    validate_config({"strategy": {"engine": "probability"}, "probability": {"enabled": True},
+                     "orchestrator": {"research_cycle": {"enabled": True}}})
 
 
 def test_loads_all_v11_keys(tmp_path):
@@ -71,6 +100,60 @@ def test_hot_reload_effective_next_call(tmp_path):
     assert mgr.current().hash != cycle_snapshot.hash
 
 
+def _write_engine_cfg(path, engine, enabled, tick_seconds=15):
+    path.write_text(yaml.safe_dump({
+        "strategy": {"engine": engine},
+        "probability": {"enabled": enabled},
+        "runtime": {"tick_seconds": tick_seconds},
+    }), encoding="utf-8")
+
+
+def test_hot_engine_flip_is_rejected_as_restart_only(tmp_path, caplog):
+    p = tmp_path / "config.yaml"
+    _write_engine_cfg(p, "leaderboard", False)
+    mgr = ConfigManager(p)
+    old = mgr.current()
+    assert old.get("strategy.engine") == "leaderboard"
+
+    time.sleep(0.01)
+    _write_engine_cfg(p, "probability", True)
+    with caplog.at_level(logging.ERROR, logger="moomoo_bot.config"):
+        snap = mgr.current()
+    assert snap is old  # same object: every cycle keeps the last good snapshot
+    assert snap.get("strategy.engine") == "leaderboard"
+    assert any("requires a restart" in rec.getMessage() for rec in caplog.records)
+
+    caplog.clear()
+    assert mgr.current() is old
+    assert not caplog.records  # the rejected edit is not re-read on every call
+
+
+def test_unrelated_edit_after_rejected_flip_still_applies(tmp_path):
+    p = tmp_path / "config.yaml"
+    _write_engine_cfg(p, "leaderboard", False, tick_seconds=15)
+    mgr = ConfigManager(p)
+    assert mgr.current().get("runtime.tick_seconds") == 15
+
+    time.sleep(0.01)
+    _write_engine_cfg(p, "probability", True, tick_seconds=15)
+    assert mgr.current().get("strategy.engine") == "leaderboard"
+
+    time.sleep(0.01)
+    # engine back to the live value: the unrelated edit must now take effect
+    _write_engine_cfg(p, "leaderboard", False, tick_seconds=5)
+    snap = mgr.current()
+    assert snap.get("runtime.tick_seconds") == 5
+    assert snap.get("strategy.engine") == "leaderboard"
+
+
+def test_restart_picks_up_the_engine_change(tmp_path):
+    p = tmp_path / "config.yaml"
+    _write_engine_cfg(p, "leaderboard", False)
+    assert ConfigManager(p).current().get("strategy.engine") == "leaderboard"
+    _write_engine_cfg(p, "probability", True)
+    assert ConfigManager(p).current().get("strategy.engine") == "probability"
+
+
 def test_invalid_edit_keeps_last_good(tmp_path):
     p = tmp_path / "config.yaml"
     _write_cfg(p, 1)
@@ -80,6 +163,18 @@ def test_invalid_edit_keeps_last_good(tmp_path):
     p.write_text("value: [unclosed", encoding="utf-8")
     assert mgr.current().get("value") == 1
     assert mgr.current().hash == good.hash
+
+
+def test_hot_reload_invalid_orchestrator_shape_keeps_last_good(tmp_path):
+    p = tmp_path / "config.yaml"
+    _write_cfg(p, 1)
+    mgr = ConfigManager(p)
+    good = mgr.current()
+    time.sleep(0.01)
+    p.write_text("value: 1\norchestrator: false\n", encoding="utf-8")
+    assert mgr.current().hash == good.hash
+    with pytest.raises(ConfigError):
+        mgr.reload()
 
 
 def test_missing_file_keeps_last_good(tmp_path):

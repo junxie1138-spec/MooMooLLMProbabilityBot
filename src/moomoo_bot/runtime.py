@@ -39,6 +39,7 @@ from .config import (
     ConfigManager,
     ConfigSnapshot,
     Secrets,
+    research_cycle_enabled,
 )
 from .correlation import CorrelationEngine, cluster_factors
 from .execution import ExecutionEngine
@@ -50,6 +51,9 @@ from .measurement import VirtualBook, generate_digest, render_digest
 from .operator import ControlState, OperatorControls, TelegramNotifier, TelegramTransport
 from .orchestrator import EntryPipeline, Orchestrator
 from .portfolio import PortfolioState
+from .probability.brackets import BracketManager
+from .probability.forecaster import ForecastRunner
+from .probability.runner import ProbabilityRunner
 from .ranking import Leaderboard
 from .risk import RiskEngine
 from .scoring.news import NewsVelocity
@@ -181,10 +185,13 @@ class Runtime:
         self.pipeline = EntryPipeline(store, cfg, self.baskets, self.portfolio,
                                       self.triggers, self.calendar, now=now,
                                       alert=self._alert)
+        # frozen at construction: the validator entry gate is frozen too, so a hot engine flip needs a restart
+        self.probability_mode = cfg.get("strategy.engine", "leaderboard") == "probability"
         self.validator = ProposalValidator(
             store, cfg, self.portfolio, self.calendar, now=now,
             extra_factors=lambda: cluster_factors(store, self.config, self.baskets),
-            entry_gate=self.pipeline.entry_block_reason)
+            entry_gate=(None if self.probability_mode
+                        else self.pipeline.entry_block_reason))
         self.execution = ExecutionEngine(
             store, session, self.portfolio, self.validator, self.calendar, cfg,
             now=now, alert=self._alert, operator_confirm=operator_confirm)
@@ -209,6 +216,29 @@ class Runtime:
             control_state=ControlState(), trigger_engine=self.triggers,
             notifier=self.notifier, now=now)
         self.control_state = self.controls.control_state
+        # Probability mode: the single entry path (candidates → forecast →
+        # policy → validated bracket) and the managed watcher. The leaderboard
+        # pipeline stays constructed but never fires in this mode.
+        self.brackets: BracketManager | None = None
+        self.probability_runner: ProbabilityRunner | None = None
+        if self.probability_mode:
+            self.brackets = BracketManager(
+                store, session, self.execution, self.portfolio, self.calendar, cfg,
+                now=now, alert=self._alert)
+            self.probability_runner = ProbabilityRunner(
+                store, self.config, self.calendar, self.portfolio, self.recorder,
+                self.baskets, self.execution, self.validator, self.brackets,
+                ForecastRunner(store, self.config, client=self.client, now=now),
+                controls=self.controls, alert=self._alert, now=now)
+            # risk/operator precedence runs through the bracket aggregate so a
+            # cancel can never leave an untracked leg or double-sell
+            self.risk.exit_preempt = self.brackets.preempt
+            self.controls.bracket_preempt = self.brackets.preempt
+            self.controls.bracket_tickers = lambda: self.brackets.tracked_tickers()
+        if self.probability_mode and research_cycle_enabled(self.config):
+            self._alert("probability mode with orchestrator.research_cycle.enabled=true — "
+                        "the discretionary research cycle will still dispatch agent calls; "
+                        "set it false at cutover")
         self.feeds = FeedRunner(
             store, build_connectors(cfg, secrets or Secrets()) if connectors is None
             else connectors, now=now)
@@ -234,6 +264,10 @@ class Runtime:
         self.session.connect()
         self.portfolio.refresh()
         recovery = self.execution.recover()
+        if self.probability_runner is not None:
+            # §17-S23: every open bracket must reach a known exit posture (or be
+            # flattened) before entries unlock — recovery may block tickers
+            recovery["probability"] = self.probability_runner.recover()
         backfill = self.recorder.backfill(self.tickers)
         self.started = True
         self.notifier.notify(
@@ -294,7 +328,17 @@ class Runtime:
         correlation = self.correlation.refresh(self.tickers, now=now)
         rows = self.leaderboard.refresh(now=now, snapshot=snapshot, spreads=self.spreads(),
                                         clusters=correlation.clusters)
-        fired = self.pipeline.on_bar_close(now=now)
+        probability: dict[str, Any] | None = None
+        if self.probability_mode:
+            # the ONLY probability entry path; EntryPipeline never runs here
+            candidates: list[str] = []
+            fired: list[dict[str, Any]] = []
+            if self.probability_runner is not None:
+                probability = self.probability_runner.on_bar_close(rows, now=now)
+                candidates = list(probability["candidates"])
+        else:
+            candidates = []
+            fired = self.pipeline.on_bar_close(now=now)
         boundary = bar_boundary(now, self.calendar, self.recorder.period_minutes)
         out: dict[str, Any] = {
             "bar_end": to_utc_iso(boundary) if boundary else None,
@@ -305,7 +349,10 @@ class Runtime:
             "clusters": dict(correlation.clusters),
             "degraded": list(correlation.degraded),
             "proposals": fired,
+            "probability_candidates": candidates,
         }
+        if probability is not None:
+            out["probability"] = probability
         info = self.calendar.session(to_et(now).date())
         close_dt = info.close_dt()
         if close_dt is not None and boundary == close_dt:
@@ -324,6 +371,19 @@ class Runtime:
         return [self.daily.compute(ticker, snapshot) for ticker in self.tickers]
 
     def run_cycles(self) -> list[str]:
+        if not research_cycle_enabled(self.config):
+            # S8: the discretionary research cycle is off in probability mode —
+            # drain queued advisory cycles through cycle_done, never dispatch.
+            dropped = 0
+            while True:
+                cycle = self.triggers.dequeue()
+                if cycle is None:
+                    break
+                self.triggers.cycle_done(cycle.cycle_id)
+                dropped += 1
+            if dropped:
+                log.info("dropped %d advisory cycle(s): research_cycle disabled", dropped)
+            return []
         cap = int(self.config.get("runtime.max_cycles_per_tick", 8))
         ran: list[str] = []
         for _ in range(max(1, cap)):
@@ -418,11 +478,27 @@ class Runtime:
             report["feeds"] = self.poll_feeds(now=now)
         self.triggers.poll()
         boundary = bar_boundary(now, self.calendar, self.recorder.period_minutes)
+        deferred: datetime | None = None
         if boundary is not None and (self._last_bar is None or boundary > self._last_bar):
-            report["bar_close"] = self.bar_close(now=now)
-            self._last_bar = boundary
-        report["reviews"] = self.orchestrator.scheduled_reviews_due()
+            if self.probability_runner is not None:
+                deferred = boundary   # exits first: never let agent I/O delay managed protection
+            else:
+                report["bar_close"] = self.bar_close(now=now)
+                self._last_bar = boundary
+        report["reviews"] = (self.orchestrator.scheduled_reviews_due()
+                             if research_cycle_enabled(self.config) else [])
         report["risk"] = self.risk.evaluate()
+        if self.probability_runner is not None:
+            # managed watcher: 1s-class poll, internally rate-throttled (S2)
+            report["probability"] = self.probability_runner.on_tick(now=now)
+        if deferred is not None:
+            try:
+                report["bar_close"] = self.bar_close(now=now)
+            except Exception as exc:
+                log.exception("probability bar close failed")
+                self._alert(f"probability bar close failed: {exc}")
+                report["bar_close"] = {"error": str(exc)}
+            self._last_bar = deferred   # advance even on failure: never retry the same bar forever
         report["cycles"] = self.run_cycles()
         report["orders"] = self.execution.drain()
         self.execution.poll_orders()
@@ -442,16 +518,29 @@ class Runtime:
                   tick_seconds: float | None = None) -> None:
         interval = float(tick_seconds if tick_seconds is not None
                          else self.config.get("runtime.tick_seconds", 15))
+        watch = float(self.config.get("probability.execution.managed_exit_interval_seconds", 1))
         stop = stop if stop is not None else asyncio.Event()
         self.start()
+        last_full: datetime | None = None
         while not stop.is_set():
+            now = self._now()
+            full_due = (self.probability_runner is None or last_full is None
+                        or (now - last_full).total_seconds() >= interval)
             try:
-                self.tick()
-            except Exception as exc:  # one bad tick must not end the supervised run
+                if full_due:
+                    self.tick(now=now)
+                    last_full = now
+                else:
+                    # the managed exit watcher keeps its fast cadence between
+                    # full ticks; the heavy refresh stays on tick_seconds
+                    self.probability_runner.on_tick(now=now)
+            except Exception as exc:  # one bad iteration must not end the supervised run
                 log.exception("runtime tick failed")
                 self._alert(f"runtime tick failed: {exc}")
             try:
-                await asyncio.wait_for(stop.wait(), timeout=interval)
+                await asyncio.wait_for(stop.wait(),
+                                       timeout=watch if self.probability_runner is not None
+                                       else interval)
             except asyncio.TimeoutError:
                 pass
 

@@ -23,7 +23,7 @@ from moomoo_bot.baskets import BasketManager
 from moomoo_bot.broker.fake import FakeBroker
 from moomoo_bot.broker.types import BrokerError, OrderRequest
 from moomoo_bot.calendar import MarketCalendar
-from moomoo_bot.clock import to_utc_iso
+from moomoo_bot.clock import et_date, to_utc_iso
 from moomoo_bot.config import ConfigManager
 from moomoo_bot.feeds import FeedItem
 from moomoo_bot.interpret import BudgetLedger, QcaClient
@@ -692,3 +692,247 @@ def test_operator_kill_works_while_the_gateway_is_down(env):
     assert report["operator_commands"] == ["kill"]
     assert rt.control_state.killed
     assert report["state_fresh"] is False  # broker unreachable, command still landed
+
+
+# -- probability mode wiring ------------------------------------------------------
+
+FRIDAY = DAY - timedelta(days=3)
+
+
+def probability_config(**over):
+    base = dict(
+        strategy__engine="probability", probability__enabled=True,
+        orchestrator__research_cycle__enabled=False,
+        universe__tickers=TICKERS,
+        probability__calibration__min_independent_windows=3,
+        probability__calibration__min_effective_days=1,
+        probability__calibration__objective="base_rate",
+        probability__policy__min_edge_r=0.05,
+    )
+    base.update(over)
+    return config_with(**base)
+
+
+class ProbabilityTransport:
+    """Deterministic forecaster answers; any other role is a wiring failure."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, str]] = []
+
+    def dispatch(self, role, task, context, timeout):
+        self.calls.append((role, task))
+        if role == "interpretation":
+            return {"relevant": True, "sentiment": "bullish", "category": "news",
+                    "thesis_impact": "supports", "importance": 0.5,
+                    "supporting_evidence": [], "uncertainty": 0.1,
+                    "abstain": False, "reasoning_summary": "ok"}, 10
+        if role != "probability_forecaster":
+            raise AssertionError(f"unexpected dispatch {role}/{task}")
+        return {
+            "long_bracket": {"type": "choice",
+                             "probabilities": {"target_first": 0.41,
+                                               "stop_first": 0.34, "neither": 0.25},
+                             "choice": "target_first"},
+            "direction": {"type": "noul", "noul": 0.57},
+            "rationale": "deterministic test answer",
+            "cited_evidence_ids": list(context.get("evidence_ids") or [])[:1],
+        }, 40
+
+
+def probability_env(tmp_path, monkeypatch, *, config=None):
+    clock = Clock(DAY.replace(hour=10, minute=0))
+    monkeypatch.setattr(fake_mod, "now_utc", clock)
+    cfg = config or probability_config()
+    path = tmp_path / "baskets.yaml"
+    path.write_text(yaml.safe_dump(BASKETS), encoding="utf-8")
+    fake = FakeBroker(cash=100_000.0, prices=dict(PRICES), now=clock)
+    for ticker, price in PRICES.items():
+        fake.set_bars(ticker, session_bars(ticker, FRIDAY, start=price, wiggle=0.01)
+                      + session_bars(ticker, DAY, start=price, wiggle=0.01))
+    session, fake = fake_session(fake)
+    st = store()
+    for seq, ticker in enumerate(TICKERS):
+        add_news(st, f"{ticker} demand outlook improves", ticker=ticker,
+                 age_hours=1.0, now=clock(), seq=seq)
+    transport = ProbabilityTransport()
+    client = QcaClient(transport, BudgetLedger(cfg, now=clock))
+    env = SimpleNamespace(store=st, config=cfg, clock=clock, fake=fake, session=session,
+                          baskets=BasketManager(path), client=client, transport=transport,
+                          alerts=[], tmp_path=tmp_path)
+    env.runtime = make_runtime(env, config=cfg, client=client)
+    return env
+
+
+def test_hot_engine_flip_keeps_the_probability_entry_path(tmp_path, monkeypatch):
+    clock = Clock(DAY.replace(hour=10, minute=0))
+    monkeypatch.setattr(fake_mod, "now_utc", clock)
+    values = probability_config().values
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(values), encoding="utf-8")
+    manager = ConfigManager(path)
+    baskets_path = tmp_path / "baskets.yaml"
+    baskets_path.write_text(yaml.safe_dump(BASKETS), encoding="utf-8")
+    fake = FakeBroker(cash=100_000.0, prices=dict(PRICES), now=clock)
+    for ticker, price in PRICES.items():
+        fake.set_bars(ticker, session_bars(ticker, FRIDAY, start=price, wiggle=0.01)
+                      + session_bars(ticker, DAY, start=price, wiggle=0.01))
+    session, fake = fake_session(fake)
+    st = store()
+    for seq, ticker in enumerate(TICKERS):
+        add_news(st, f"{ticker} demand outlook improves", ticker=ticker,
+                 age_hours=1.0, now=clock(), seq=seq)
+    client = QcaClient(ProbabilityTransport(), BudgetLedger(manager.current(), now=clock))
+    rt = Runtime(st, manager, session, calendar=MarketCalendar(),
+                 baskets=BasketManager(baskets_path), client=client, connectors={},
+                 now=clock, alert=lambda m: None, http_get=lambda *a, **k: b"")
+    rt.start()
+    assert rt.probability_mode is True
+    assert rt.validator._entry_gate is None
+
+    # operator hot-flips to leaderboard — a valid config on its own, but the
+    # engine is restart-only: the rejected edit never reaches the live runtime
+    values["strategy"]["engine"] = "leaderboard"
+    values["probability"]["enabled"] = False
+    path.write_text(yaml.safe_dump(values), encoding="utf-8")
+    stat = path.stat()
+    os.utime(path, (stat.st_atime + 10, stat.st_mtime + 10))
+    assert rt.config.get("strategy.engine") == "probability"  # flip rejected until restart
+    assert rt.probability_mode is True
+    assert rt.validator._entry_gate is None  # a rank gate never appeared mid-session
+
+    # the agent entry path stays closed: a buy proposal with no forecast binding
+    # is rejected exactly as it was before the flip
+    agent_buy = {"action": "buy", "ticker": "NVDA", "target_weight": 0.02,
+                 "thesis": "hot flip would reopen the agent path",
+                 "thesis_evidence_ids": ["ev-1"], "invalidation": "none",
+                 "horizon": "days", "confidence": 0.7, "cited_evidence_ids": ["ev-1"],
+                 "reference_price": 100.0}
+    verdict = rt.validator.validate(agent_buy, "hot-flip-agent-buy", clock())
+    assert verdict.approved is False
+    assert any("probability_forecast_id" in reason for reason in verdict.reasons)
+
+    report = rt.tick(now=clock())
+    bar = report["bar_close"]
+    assert "probability" in bar and "probability_candidates" in bar
+    assert bar["proposals"] == []  # the legacy leaderboard pipeline never fired
+    st.close()
+
+
+def test_bracket_preempt_wiring_is_pinned_in_probability_mode(tmp_path, monkeypatch):
+    env = probability_env(tmp_path, monkeypatch)
+    rt = env.runtime
+    assert getattr(rt.risk.exit_preempt, "__self__", None) is rt.brackets
+    assert getattr(rt.risk.exit_preempt, "__func__", None) is type(rt.brackets).preempt
+    assert getattr(rt.controls.bracket_preempt, "__self__", None) is rt.brackets
+    assert getattr(rt.controls.bracket_preempt, "__func__", None) is type(rt.brackets).preempt
+    env.store.close()
+
+
+def test_no_bracket_preempt_wiring_in_leaderboard_mode(env):
+    rt = env.runtime
+    assert rt.brackets is None
+    assert rt.risk.exit_preempt is None
+    assert rt.controls.bracket_preempt is None
+
+
+def test_probability_tick_manages_exits_before_the_bar_close_and_never_retries_it(
+        tmp_path, monkeypatch):
+    env = probability_env(tmp_path, monkeypatch)
+    rt = env.runtime
+    rt.start()
+    seen: list[str] = []
+    real_evaluate = rt.risk.evaluate
+    rt.risk.evaluate = lambda *a, **kw: (seen.append("risk"), real_evaluate(*a, **kw))[1]
+    real_watch = rt.probability_runner.on_tick
+    rt.probability_runner.on_tick = lambda *a, **kw: (seen.append("watch"),
+                                                      real_watch(*a, **kw))[1]
+    real_close = rt.bar_close
+    rt.bar_close = lambda *a, **kw: (seen.append("bar_close"), real_close(*a, **kw))[1]
+    close_calls: list[int] = []
+
+    def boom(*a, **kw):
+        close_calls.append(1)
+        raise RuntimeError("boom")
+
+    rt.probability_runner.on_bar_close = boom
+    report = rt.tick(now=env.clock())  # must not raise
+    assert report["bar_close"]["error"] == "boom"
+    assert seen.index("risk") < seen.index("bar_close")
+    assert seen.index("watch") < seen.index("bar_close")
+    assert rt._last_bar == DAY.replace(hour=10, minute=0)
+    assert any("probability bar close failed" in a for a in env.alerts)
+    assert len(close_calls) == 1
+    env.clock.advance(minutes=1)
+    second = rt.tick(now=env.clock())
+    assert "bar_close" not in second
+    assert len(close_calls) == 1  # the failed bar is never retried forever
+    env.store.close()
+
+
+async def test_probability_run_watches_exits_between_full_ticks(tmp_path, monkeypatch):
+    env = probability_env(tmp_path, monkeypatch, config=probability_config(
+        probability__execution__managed_exit_interval_seconds=0.01))
+    rt = env.runtime
+    stop = asyncio.Event()
+    full: list[int] = []
+    watch: list[int] = []
+
+    def tick(*a, **kw):
+        full.append(1)
+        if len(full) >= 5:  # bounded: a wrong cadence fails here, it never hangs
+            stop.set()
+        return {}
+
+    def on_tick(*a, **kw):
+        watch.append(1)
+        if len(watch) >= 3:
+            stop.set()
+        return {}
+
+    monkeypatch.setattr(rt, "tick", tick)
+    monkeypatch.setattr(rt.probability_runner, "on_tick", on_tick)
+
+    def advancing():
+        env.clock.advance(seconds=1)
+        return env.clock()
+
+    monkeypatch.setattr(rt, "_now", advancing)
+    await rt.run(stop=stop, tick_seconds=15)
+    assert len(full) == 1
+    assert len(watch) >= 3
+    env.store.close()
+
+
+def test_broker_market_state_is_memoized_per_clock_instant(env):
+    rt = env.runtime
+    day = et_date(env.clock())
+    rt.portfolio._market_state_cache = None  # construction already warmed it
+    calls: list = []
+    real = env.fake.get_market_state
+    env.fake.get_market_state = lambda d: (calls.append(d), real(d))[1]
+    assert rt.portfolio._broker_market_state(day) is not None
+    assert rt.portfolio._broker_market_state(day) is not None
+    assert len(calls) == 1
+    env.clock.advance(seconds=1)
+    assert rt.portfolio._broker_market_state(day) is not None
+    assert len(calls) == 2
+    env.clock.advance(seconds=1)
+    assert rt.portfolio._broker_market_state(day + timedelta(days=1)) is None
+    assert len(calls) == 2  # another date never reaches the broker
+
+
+def test_probability_mode_alerts_when_the_research_cycle_is_left_enabled(tmp_path, monkeypatch):
+    env = probability_env(tmp_path, monkeypatch,
+                          config=probability_config(
+                              orchestrator__research_cycle__enabled=True))
+    assert any("research_cycle.enabled=true" in a and "cutover" in a
+               for a in env.alerts)
+
+
+def test_bracket_tickers_hook_is_wired_only_in_probability_mode(tmp_path, monkeypatch, env):
+    assert env.runtime.controls.bracket_tickers is None  # leaderboard: no brackets
+    penv = probability_env(tmp_path, monkeypatch)
+    hook = penv.runtime.controls.bracket_tickers
+    assert callable(hook)
+    penv.runtime.brackets.tracked_tickers = lambda: ["NVDA"]
+    assert hook() == ["NVDA"]

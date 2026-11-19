@@ -143,6 +143,10 @@ class RiskEngine:
         self._closes_today = 0
         self._dd_fired: set[float] = set()
         self._pnl_fired: set[tuple[str, float]] = set()
+        # probability mode: any risk action on a bracketed ticker preempts the
+        # whole trade (atomic bracket — cancel legs, then a capped deterministic
+        # exit through the risk gate). None keeps the legacy decision path.
+        self.exit_preempt: Callable[..., dict[str, Any]] | None = None
         self._restore_cap_state()
 
     def _restore_cap_state(self) -> None:
@@ -152,15 +156,23 @@ class RiskEngine:
         self._action_day = day
         for rec in self._store.query(type="decision", limit=100000):
             trigger = rec.payload.get("trigger") or {}
-            if rec.producer != "risk_engine" or trigger.get("kind") != "risk":
+            if trigger.get("kind") != "risk":
                 continue
             if self._calendar.trading_session_date(rec.recorded_at) != day:
                 continue
-            reason = str(trigger.get("reason") or "")
-            if reason.startswith("reduce:"):
-                self._reduces_today += 1
-            elif reason.startswith("close:"):
+            if rec.producer == "bracket_manager":
+                if trigger.get("trade_id") or trigger.get("leg"):
+                    continue  # routine bracket leg (stop/target/time_exit), not a risk action
+                # a preempt exit is an atomic full-bracket exit (any tier)
                 self._closes_today += 1
+            elif rec.producer == "risk_engine":
+                reason = str(trigger.get("reason") or "")
+                if reason.startswith("reduce:"):
+                    self._reduces_today += 1
+                elif reason.startswith("close:"):
+                    self._closes_today += 1
+                else:
+                    continue
             else:
                 continue
             ticker = rec.payload.get("ticker") or ""
@@ -314,7 +326,10 @@ class RiskEngine:
             return  # nothing to exit
         # one bypass per hard event: the same hard provenance never bypasses twice
         bypass = bool(hard_provenance) and self._hard_acted.get(ticker) != hard_provenance
-        if not self._caps_allow(ticker, action, now, bypass):
+        # a preempt books any tier as an atomic close, so its caps check must use
+        # the close budget or the close cap is evadable via the reduce tier
+        caps_action = "close" if self.exit_preempt is not None and action == "reduce" else action
+        if not self._caps_allow(ticker, caps_action, now, bypass):
             self._notify(f"risk {action} {ticker} suppressed by rate caps (R={R:.2f})")
             return
         fresh = self._fresh(ticker)
@@ -329,6 +344,43 @@ class RiskEngine:
             qty = held  # stale/outside-session close queues MOO via execution (§9.4)
         provenance = sorted(scores)
         reason = (f"{action}: R={R:.3f} trend={trend} provenance={','.join(provenance)}")
+        if self.exit_preempt is not None:
+            preempted = self.exit_preempt(ticker, reason=reason, priority="risk")
+            outcomes = (preempted or {}).get("outcomes") or []
+            decision_ids = [out.get("decision_id") for out in outcomes
+                            if out.get("decision_id")]
+            if decision_ids or any(float(out.get("quantity") or 0.0) > 0
+                                   for out in outcomes):
+                self._last_action[ticker] = now
+                self._alerted_tier[ticker] = tier_level
+                if bypass:
+                    self._hard_acted[ticker] = hard_provenance
+                # a bracket preempt is atomic: even a reduce tier flattens the trade
+                self._closes_today += 1
+                exited = sum(float(out.get("quantity") or 0.0) for out in outcomes)
+                if bypass:
+                    self._notify(f"OPERATOR: hard-event risk close {ticker} "
+                                 f"bypassed caps — {reason}")
+                self._notify(f"risk auto-close {ticker} via bracket preempt "
+                             f"{decision_ids} (tier {action}, qty {exited:g}) — {reason}")
+                self._notify_pm(ticker, action, exited,
+                                decision_ids[0] if decision_ids else "", R, trend)
+                if self._triggers is not None:
+                    self._triggers.request_cycle(ticker, {
+                        "kind": "risk_advisory",
+                        "decision_id": decision_ids[0] if decision_ids else None,
+                        "action": action, "R": R, "trend": trend})
+                return
+            if outcomes:
+                # refused preempt (cancel failure / unknown position): block is set
+                # by the bracket manager; count nothing and never fall back to an
+                # uncapped exit
+                self._notify(f"risk {action} {ticker} preempt refused "
+                             f"({outcomes[0].get('refused')}) — {reason}")
+                return
+            # outcomes empty: no bracket trade for this ticker — fall through to
+            # the legacy author_exit path (e.g. a legacy position under
+            # leave-until-flat)
         did = self._execution.author_exit(ticker, qty, priority="risk", reason=reason,
                                           producer="risk_engine")
         self._execution.drain()

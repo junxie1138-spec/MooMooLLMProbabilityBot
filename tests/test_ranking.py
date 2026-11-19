@@ -20,7 +20,7 @@ import yaml
 
 from helpers import (DAY, REPO_ROOT, Clock, add_news, bar, config_with, fake_session,
                      real_config, session_bars, store)
-from moomoo_bot.bars import BarRecorder, bar_record_id
+from moomoo_bot.bars import BarRecorder
 from moomoo_bot.baskets import BasketManager
 from moomoo_bot.broker.fake import FakeBroker
 from moomoo_bot.broker.types import AccountInfo, InstrumentInfo, Quote
@@ -429,10 +429,31 @@ def test_snapshot_is_persisted_with_its_bar_link(tmp_path):
     assert rec.payload == nvda.as_dict()
     assert rec.producer == "leaderboard"
     assert rec.effective_at == env.clock()
-    bar_id = bar_record_id("NVDA", env.clock(), env.recorder.autype)
+    bar_id = env.recorder.record_id("NVDA", env.clock())
+    assert bar_id is not None
     assert {"rel": "bar", "id": bar_id} in rec.links
     assert env.store.get(bar_id) is not None
     assert rec.payload["detail"]["features"]["atr_pct"] == pytest.approx(0.006 + 0.95 * 0.019)
+
+
+def test_snapshot_bar_link_uses_the_newest_adjustment_epoch(tmp_path):
+    env = make_env(tmp_path, seed=False)
+    now = env.clock()
+    for ticker in env.tickers:
+        env.recorder.record(
+            ticker,
+            [replace(bar(ticker, now - timedelta(minutes=15 * i), close=100.0),
+                     adjustment_epoch=1) for i in (2, 1, 0)],
+            now=now)
+    rows = refresh(env)
+    nvda = by_ticker(rows)["NVDA"]
+    rec = env.store.latest("leaderboard_snapshot", "NVDA")
+    links = [link for link in rec.links if link["rel"] == "bar"]
+    assert len(links) == 1
+    linked = env.store.get(links[0]["id"])
+    assert linked is not None
+    assert linked.payload["adjustment_epoch"] == 1
+    assert links[0]["id"] == env.recorder.record_id("NVDA", parse_utc(nvda.bar_end))
 
 
 def test_same_bar_refresh_supersedes_without_double_counting(tmp_path):
