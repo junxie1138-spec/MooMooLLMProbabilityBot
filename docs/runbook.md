@@ -1,173 +1,287 @@
-# Operator runbook — moomoo-bot paper runtime (S17)
+# Operator runbook — MooMoo probability and legacy paper runtime
 
-Paper only. Every order goes to the pinned competition account
-`broker.paper_acc_id: 5830191` ("Moomoo x Qoder AI Paper Trading Agent Challenge");
-the transport fails closed on any other account. There is no live-trading path.
+Paper only. The current transport is pinned to
+`broker.paper_acc_id: 5830191`, the challenge account, and uses Qoder's MooMoo
+MCP proxy rather than a local OpenD gateway. Broker positions and fills are the
+authority. There is no real-money trading path.
 
-## Start
+See the [README pipeline](../README.md#pipeline-flowchart) for the program flow
+and [current implementation limits](../README.md#current-limitations-versus-the-prd)
+before treating a PRD requirement as an operational guarantee.
+
+## Before starting
+
+1. Confirm the intended engine and account in [config](../config/config.yaml).
+   Checked-in defaults are `strategy.engine: leaderboard`,
+   `probability.enabled: false`, and
+   `orchestrator.research_cycle.enabled: true`.
+2. Run the offline suite with `uv sync` and `uv run pytest`.
+3. On first setup only, copy `config/secrets.example.yaml` to
+   `config/secrets.yaml`; never overwrite existing credentials. Configure
+   `qoder_cloud.api_key` and `workspace_id`, authorize the MooMoo connector, and
+   make the required QCA roles available, including `probability_forecaster`
+   before probability operation.
+4. Configure Telegram notifications and verify operator access before unattended
+   operation. `telegram.bot_token` and `chat_id` are separate secrets. Optional
+   `alpaca.api_key_id` / `api_secret_key` are for news, not trading.
+5. Review [original broker findings](gate-findings.md),
+   [v2 broker findings](gate-findings-v2.md), and
+   [horizon findings](horizon-findings-v2.md). Their checked-in pending/empty
+   results are historical snapshots, not proof of today's account or OAuth state.
+
+**Both probes can place/cancel paper orders and attempt to flatten probe fills.**
+Schedule them deliberately, without racing an active bot on the same account:
 
 ```bash
-uv sync
-cp config/secrets.example.yaml config/secrets.yaml   # fill in; gitignored
-uv run python scripts/probe_gates.py                 # once per environment (see below)
-uv run python -m moomoo_bot.runtime --once           # sanity: start, one tick, report
-uv run python -m moomoo_bot.runtime                  # supervised loop
+uv run python scripts/probe_gates.py
+uv run python scripts/probe_gates_v2.py
 ```
 
-Startup order is a safety gate, not a formality: connect → portfolio refresh →
-**intent-ledger reconciliation** (`execution.recover()`) → kline backfill. The
-order gate stays locked until reconciliation completes, so a restart can never
-double-submit an order that was in flight during a crash.
+They rewrite their findings files. Review each measured result, unresolved gate,
+and cleanup result; do not infer native protection or broker safety from a
+successful process exit alone. Gates requiring a real halt, opening gap, session
+close, or competition ruling may remain pending.
 
-**One instance per store.** The runtime holds an OS-level lock on
-`<store>.lock` (next to `data/evidence.sqlite3`). A second start against the same
-store exits with an error before connecting. The lock is released by the OS even
-on `kill -9` — there is no stale lock to clean up.
+## Switching to probability mode
 
-Secrets (`config/secrets.yaml`): `qoder_cloud.api_key` + `workspace_id` for the
-moomoo MCP proxy and QCA agents; `telegram.bot_token` + `chat_id` for
-notifications and commands; `alpaca.api_key_id` + `api_secret_key` for the
-Alpaca News feed (read-only market data; no Alpaca trading). Secrets never enter
-agent context, config snapshots, or logs.
+This is an operator action, not part of a documentation update. Review managed
+protection and broker-gate limitations before making the change.
 
-## Stop
+1. Pause entries and inspect positions, pending orders, and unresolved intents.
+2. Resolve or explicitly account for outstanding orders before restart. Avoid
+   stopping a process that still owns managed positions; follow the shutdown
+   procedure below.
+3. Merge these values into the existing config; do not replace unrelated keys:
 
-- `Ctrl+C` — clean shutdown; the loop closes the broker session and the store.
-- `kill -9` — safe by design: the lock releases, and the next start reconciles
-  intents against broker open orders/positions before anything may submit.
-  Ambiguous matches block that ticker's entries and raise a safety-critical
-  cycle + alert; they are never blindly resubmitted.
-- `/kill` over Telegram — cancels queued cycles, abandons pending decisions,
-  cancels resting entry orders, exits all positions, blocks new entries.
+   ```yaml
+   strategy:
+     engine: probability
+   probability:
+     enabled: true
+     cutover:
+       legacy_position: leave_until_flat
+   orchestrator:
+     research_cycle:
+       enabled: false
+   ```
+
+4. Restart. `ConfigManager` rejects engine changes on hot reload and retains the
+   previous configuration. Other per-call settings can reload, but values cached
+   by constructed components require restart; do not assume every edit is live.
+5. Verify the startup recovery report, effective config, first candidate/forecast
+   records, and absence of legacy entry dispatch.
+
+Existing holdings without a probability trade are **not adopted**. Risk/operator
+management continues, and new probability entries in those names are blocked
+until flat. `leave_until_flat` is the only implemented legacy-position policy.
+The three cutover keys matter: leaving the explicit research-cycle flag enabled
+still spends tokens on discretionary cycles and generates a startup warning,
+even though unlinked agent buys fail probability validation.
+
+Do not switch back to the legacy engine while managed brackets remain open:
+that mode does not construct the probability bracket manager. Flatten and confirm
+positions/orders first, or remain in probability mode to complete recovery.
+
+## Start and runtime order
+
+```bash
+uv run python -m moomoo_bot.runtime --once
+uv run python -m moomoo_bot.runtime
+```
+
+**`--once` is not a dry run.** It connects, recovers state, runs one full tick,
+and can submit orders. It then shuts down, so it must not be used as a sustained
+watcher for an open managed bracket.
+
+Startup acquires a single-instance lock, connects to the broker, refreshes the
+portfolio, reconciles the intent ledger, recovers probability trades/legs when
+enabled, and backfills bars. Unknown orders and unresolved protection block
+entries and raise alerts; they are not blindly resubmitted.
+
+The lock is OS-held at `<store>.lock`, normally beside
+`data/evidence.sqlite3`. It prevents a second process using that store, not two
+processes using different stores on the same broker account. The OS releases the
+lock after a crash; do not delete it as a recovery shortcut.
+
+A full probability-mode tick processes:
+
+1. Telegram commands and portfolio refresh.
+2. Feeds, interpretation, and event triggers.
+3. Scheduled reviews if enabled, deterministic risk evaluation, and managed exits.
+4. Any new completed-bar boundary: bar storage, correlation, leaderboard,
+   pending forecast labels/refits, then candidate forecasts, policy, and entries.
+5. Enabled advisory cycles, execution drain/order polling, queued market-on-open
+   exits, digest delivery, and liveness checks.
+
+Full ticks default to 15 seconds. In probability mode the runtime also polls the
+managed watcher between full ticks, using a one-second requested cadence.
+**This is one synchronous work loop inside asyncio, not an independent exit
+service.** Long feed, agent, and broker calls can delay the next watcher poll.
+The quote limiter further raises the effective interval; with three open
+brackets and 30 quote calls per 30 seconds, the manager computes four seconds
+before other latency. Risk/managed exits run before new bar-close forecasting,
+but that ordering is not a continuous-protection guarantee.
+
+## Stop safely
+
+- `/pause` stops new entries but leaves the process managing existing positions.
+- For a planned shutdown with positions, use `/pause flatten` or `/kill`, then
+  confirm broker positions are flat, pending sells/buys are resolved, and bracket
+  records are terminal. A command acknowledgement is not proof of a fill.
+- `Ctrl+C` closes the local runtime and connections; it does **not** flatten the
+  account or install broker-side stops.
+- `kill -9`, a host sleep, or a crash removes managed protection until the runtime
+  is running and recovery completes. Durable intents and lock release help
+  recovery, not protection during downtime.
+- If the broker is unavailable, an exit is halted, or the market is closed,
+  flattening can be deferred. Keep the unresolved exposure visible; do not assume
+  that stopping the process makes the position safe.
 
 ## Operator commands (Telegram)
 
-Set `notifications.telegram_enabled: true` and fill `telegram.bot_token` /
-`telegram.chat_id` in secrets. Commands are accepted **only from the configured
-chat**; anything else is ignored. Commands queued while the bot was offline are
-discarded at startup — a stale `/flatten` never fires on restart.
+Enable `notifications.telegram_enabled` and set the Telegram secrets. Commands
+are accepted only from the configured chat. Offline commands are discarded at
+startup so a stale flatten does not execute after restart.
 
 | Command | Effect |
 | --- | --- |
-| `/pause` or `/pause stop_entries` | Blocks new entries. Does **not** liquidate. |
-| `/pause cancel_orders` | Pause + cancel resting **entry** orders (risk exits untouched). |
-| `/pause flatten` | Pause + cancel entries + exit all positions. |
-| `/resume` | Clears pause and kill, re-arms the drawdown kill switch. |
-| `/flatten` | Exits all positions ahead of in-flight cycles; entries cancelled. |
-| `/kill` | Flatten + block everything until `/resume`. |
+| `/pause` or `/pause stop_entries` | Block new entries; do not liquidate |
+| `/pause cancel_orders` | Pause and cancel resting entry orders |
+| `/pause flatten` | Pause, cancel entries, and request exits for all holdings |
+| `/resume` | Clear operator pause/kill and re-arm the drawdown kill switch |
+| `/flatten` | Request exits ahead of in-flight cycles; cancel entries |
+| `/kill` | Flatten and block new activity until resume; deterministic exits remain available |
 
-Risk-reducing exits bypass pause, kill, the daily-loss stop and stale-data
-blocks (§9.4) — they queue instead of being trapped. Outside-session exits are
-recorded as queued market-on-open.
+Use `/pause flatten`, rather than `/flatten` alone, when new entries must remain
+blocked. Risk, flatten, and kill preempt affected bracket legs. Outstanding or
+uncertain sells are reconciled before another sell can consume the same shares;
+every exit is capped to the available long position. Entry budgets and stale
+entry data do not cancel the exit obligation. Outside-session deterministic exits
+queue as market-on-open when necessary.
 
-Without Telegram configured, notifications are logged (`[control]`, `[alert]`,
-`[digest]` lines) and controls are still available programmatically via
-`OperatorControls` — but there is no remote command path, so configure Telegram
-before any unattended session.
+Without Telegram, notifications are logged and `OperatorControls` is available
+programmatically, but there is no remote operator command channel.
 
-## Connector re-auth (moomoo MCP)
+## When forecasts do not trade
 
-There is no local OpenD gateway; the broker talks to the moomoo MCP server
-through Qoder's proxy. If the connector's OAuth consent lapses:
+Start with the stored reason, not by lowering a gate:
 
-1. Run `uv run python scripts/probe_gates.py` — it prints the authorization URL
-   (also recorded in `docs/gate-findings.md`).
-2. Approve the moomoo connector in Qoder, or open the printed URL.
-3. Re-run the probe. All 9 §17.2 gates must pass (or their documented fallback
-   applies) before a supervised session.
-
-An unapproved consent is a **stop condition**, not a gateway fault: the runtime
-does not treat it as a reconnectable outage. While the gateway is genuinely
-down, the system is in no-new-entries mode, broker reads fail closed, and
-reconnect is supervised with backoff. Exits already queued still drain when
-reachability returns; outside-session exits queue as MOO.
-
-### Gate fallbacks applied (audited 2026-11-18, all gates still pending)
-
-| Gate | Fallback | Where applied |
-| --- | --- | --- |
-| 2 client IDs | Intent-ledger reconciliation mandatory; ambiguous matches need operator confirm, block that ticker | `execution.recover()` (:622), `operator_confirm` (:670) |
-| 3 fractional | Whole-share rounding unless fractional verified; min notional guards dust | `validation.py:148–154` |
-| 4 fees | Explicit fee model; `fee_per_order: 0.0` placeholder, results gross of fees | `config.yaml` execution.cost_model, measurement.fee_model |
-| 5 latency | `state_stale_seconds: 60` blocks entries on stale snapshots | `config.yaml` state block |
-| 6 extended hours | `allow_extended_hours: false`; outside-session exits queue MOO | `config.yaml:12`, `execution.submit_moo_exits` |
-| 7 cancel | Expiry + partial-fill policy use cancel; DAY TIF | `execution.poll_orders` |
-| 8 rate limits | Conservative configured limits until measured | `config.yaml:51` broker.rate_limits |
-| 9 calendar | Local table authoritative; mismatch logged, conservative closed wins | `calendar.py:159–170` |
-
-Re-audit after the probe passes: a passed gate may relax its fallback (e.g.
-fractional shares, real fees), and the change goes through a logged replay
-comparison like any other knob.
-
-## Resume after a kill switch / loss stop
-
-- Drawdown kill switch (`risk.max_drawdown_pct`, 10% from peak equity) and the
-  daily-loss stop (3% from prior 16:00 ET close) block **entries only**.
-- Investigate first: `uv run python scripts/leaderboard.py --summary`, the
-  decision log in `data/evidence.sqlite3`, and the alert history.
-- `/resume` clears operator pause/kill and re-arms the validator kill switch.
-  The daily-loss window resets at the next 09:30 ET open on its own.
-- Risk-engine auto actions (reduce/close) are never cancelled or reversed by an
-  orchestrator cycle — an advisory review may follow, not a veto.
-
-## Digest and measurement
-
-- Weekly digest: after the close on `measurement.digest_weekday` (5 = Friday,
-  ISO weekday), written to `data/digests/digest-YYYY-MM-DD.txt`
-  (`measurement.digest_dir`) and sent as a `[digest]` Telegram message.
-  Exactly once per date — the stored `digest` record survives restarts.
-- Contents: strategy vs buy-and-hold control (and optional SPY arm) with a
-  confidence interval, decisions by lane/outcome, attribution leaders/laggards,
-  token cost per decision, risk actions, best/worst 3 decisions with cited
-  evidence. No conclusion before 100 decisions / 60 trading days; paper fills
-  are optimistic, so results are framed as an **upper bound on edge**.
-- Replay comparisons (calibration evidence): `data/replay-comparisons.jsonl`.
-
-## Liveness and failure behavior
-
-- Liveness alert if no cycle, ping, or risk evaluation completes within
-  `notifications.liveness_alert_minutes` (60) during a session.
-- A tick that raises is alerted and the loop continues — one bad tick never
-  ends the supervised run.
-
-| Failure | Behavior |
+| Observation | Check |
 | --- | --- |
-| Cloud agent timeout/invalid output | Retries, then one repair, then abstain; logged. Never blocks an exit. |
-| Gateway drop mid-cycle | No-new-entries; stale snapshot blocks entries; supervised reconnect. |
-| Crash mid-order | Restart reconciles the intent ledger before any submission. |
-| Stale/missing data | Affected entries blocked; risk exits queue (MOO outside session). |
-| Token budget exhausted | Cost governor demotes fast lane at 80%, stops new cycles at 100%; exits continue. |
-| Telegram outage | Send/poll failures logged; trading unaffected. |
+| No probability records | Engine/enabled pair and restart; a completed 15-minute bar must arrive |
+| `coverage_warning` | Scored/eligible leaderboard rows, quote and instrument freshness; no automatic all-universe fallback |
+| `forecast_skipped` | Missing multi-session ATR, rejected cost floor, or missing recent evidence |
+| `forecast_refused` or validation issues | QCA role, budget, timeout, parser, and supplied evidence IDs |
+| Base-rate gate failure | 60 independent windows **and** 20 distinct days; 370-bar backfill alone is insufficient |
+| EV/model contribution failure | Raw/base/blended EV, all-in costs, `llm_skill` objective, and weight |
+| Direction failure | Raw direction must reach 0.53 and not contradict the bracket choice |
+| Session-window failure | Horizon plus five-minute buffer must fit before regular/half-day close |
+| Legacy holding/open bracket/unknown order | Existing position ownership and recovery; do not force a second entry |
+| Entry-cap failure | Per-bar, per-session, open-bracket, leg-intent, competition, and token budgets |
+| Drift pause/base fallback | Current scope and drift record; exits remain independent of forecasting |
 
-## Unattended paper soak (S17 task 5)
+The default `require_validated_skill: false` allows a configured prior weight
+before a ready fitted model exists, provided base-rate and other entry gates pass.
+Do not describe `llm_skill` alone as proof of measured predictive skill. Changing
+screen, geometry, or forecaster version changes the calibration scope.
 
-1. `scripts/probe_gates.py` passes; confirm `docs/gate-findings.md` fallbacks
-   are reflected in config (notably `fee_per_order` from gate 4,
-   `allow_extended_hours` from gate 6, rate limits from gate 8).
-2. Telegram configured; `/pause` and `/resume` verified against the running bot.
-3. Start before 09:30 ET; let it run the full regular session unattended.
-4. During the session: watch `[alert]` traffic; check
-   `scripts/leaderboard.py --summary` at a scheduled review.
-5. After the close: verify the digest landed (Friday), then audit traceability —
-   every executed order must chain order → decision (with config snapshot and
-   transitions) → proposal → cited evidence → interpretation → source feed item:
+Every eligible stored forecast lineage can be labelled without placing a trade.
+Not-yet-available future bars defer labelling; invalid paths produce unlabelable
+records. An empty screen still allows pending labels and refits, but the current
+runner returns before creating held-only monitoring forecasts on that bar.
 
-   ```bash
-   uv run python scripts/audit_trace.py            # exit 1 on any broken link
-   ```
+## Recovery and connector problems
 
-6. Review the decision log for abstains/rejections with reasons — nothing
-   should be silent. Record findings next to the gate-findings doc.
+- **OAuth:** authorize the connector in Qoder. If using a probe to obtain a fresh
+  authorization URL, remember it can proceed to paper orders once authorized;
+  old authorization URLs in findings can expire.
+- **Gateway outage:** broker reads fail closed and reconnect uses backoff. Check
+  pending exits and positions after reachability returns; no broker-side stop is
+  assumed during the outage.
+- **Unknown order/leg:** inspect the write-ahead intent, client ID, broker order ID,
+  status, and actual position. Restart recovery matches these before attempting
+  further action; ambiguity remains an entry block and may require operator
+  confirmation or deterministic flattening.
+- **Loss stop:** inspect risk observations and exposure before `/resume`. The
+  daily-loss stop uses the prior-session-close baseline and rolls at the next
+  regular open; resume does not manufacture a new bankroll.
+- **Epoch change:** inspect adjustment-epoch/bar coverage and rebuild consistent
+  history. Never combine pre- and post-adjustment windows to clear a data gate.
+
+## Measurement and traceability
+
+Weekly digests are written to `data/digests/digest-YYYY-MM-DD.txt` and delivered
+through Telegram when configured, once per digest date. The default is Friday
+after close. They separate strategy/control P&L and attribution from probability
+forecast counts/actions, label outcomes/unlabelable counts, latest fit statistics,
+drift, trade states, and label/trade realized R. The digest summarizes the latest
+fit/drift; use stored records for a scope-by-scope review. Paper fills and configured
+costs are not evidence of achievable live returns.
+
+Offline tools (no broker orders):
+
+```bash
+uv run python scripts/leaderboard.py --summary
+uv run python scripts/measure_horizon.py
+uv run python scripts/calibrate.py --synthetic
+uv run python scripts/audit_trace.py
+```
+
+The horizon command rewrites its Markdown/JSON findings from stored bars.
+`calibrate.py` remains a legacy leaderboard-knob comparison tool; the probability
+runner fits Brier weights from matured forecast labels internally.
+
+**The legacy trace audit is not a complete v2 acceptance test.** It expects a
+stored proposal per decision, whereas managed legs have system-authored decisions
+and trade links. A missing-proposal result can therefore identify an unsupported
+v2 audit path rather than a lost forecast. Inspect the actual chain:
+
+```text
+order / order_intent (trade_id, leg, attempt)
+  -> decision + decision transitions
+  -> trade + trade transitions
+  -> forecast (screen, geometry, base rates, gate trace, sizing)
+  -> cited evidence / interpretation / source feed item
+
+forecast -> forecast_label -> scoped calibration_fit
+```
+
+A deterministic exit need not have a fresh LLM proposal. Still investigate missing
+trade, intent, forecast, or broker reconciliation links rather than dismissing all
+audit failures.
+
+## Supervised probability paper soak
+
+1. Complete the startup/cutover checklist and document remaining broker-gate
+   limitations, measured quote cadence, and managed crash exposure.
+2. Verify Telegram pause/resume and entry mode; start before the regular open.
+3. Monitor candidates, forecasts, no-action reasons, labels, and runtime alerts
+   through the full session. Cold-start no-action is valid behavior, not a reason
+   to weaken gates to force a trade.
+4. If brackets open, verify fill-derived levels, partial fills, exit quantities,
+   session-close behavior, and reconciliation. Exercise restart/failure cases
+   offline before a supervised broker test; do not deliberately crash an
+   unprotected account just to match a fixture.
+5. After close, compare broker holdings/orders with local trade states, audit the
+   v2 chain above, and review the digest when due. Record coverage actually
+   observed; a session with no entries does not verify bracket execution.
+
+The existing fake-broker/replay tests cover many of these cases, but they do not
+replace measured broker behavior or establish that a real full-session soak has
+completed.
 
 ## Where things live
 
 | Artifact | Path |
 | --- | --- |
-| Evidence store (append-only, bitemporal) | `data/evidence.sqlite3` |
-| Instance lock | `data/evidence.sqlite3.lock` |
+| Program overview and pipeline | [README](../README.md) |
+| Effective settings and cutover keys | [config/config.yaml](../config/config.yaml) |
+| Credentials (gitignored) | `config/secrets.yaml` |
+| Evidence, forecast, label, calibration, trade and order records | `data/evidence.sqlite3` |
+| OS-held instance lock | `data/evidence.sqlite3.lock` |
 | Weekly digests | `data/digests/` |
-| Replay comparisons | `data/replay-comparisons.jsonl` |
-| Gate findings | `docs/gate-findings.md` / `.json` |
-| Competition rules + enforcement map | `docs/competition-rules.md` |
-| Effective config | `config/config.yaml` (hot-reloaded; next cycle/bar) |
-| Credentials | `config/secrets.yaml` (gitignored, never in agent context) |
+| Legacy replay comparisons | `data/replay-comparisons.jsonl` |
+| Original broker findings | [gate-findings.md](gate-findings.md) and `.json` |
+| Probability broker findings | [gate-findings-v2.md](gate-findings-v2.md) and `.json` |
+| Horizon comparison | [horizon-findings-v2.md](horizon-findings-v2.md) and `.json` |
+| Competition enforcement and counting limits | [competition-rules.md](competition-rules.md) |

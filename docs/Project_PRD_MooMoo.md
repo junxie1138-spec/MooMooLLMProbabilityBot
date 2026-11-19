@@ -2,6 +2,16 @@
 
 **Version:** 1.1 · **Supersedes:** v1.0 · **Archived original:** `Project_PRD_MooMoo.v1.0.md`
 
+> **Historical design, not the current program description.** The
+> [v2 probability PRD](PRD_Probability_Order_Placement_v2.md) supersedes this
+> document's discretionary entry/sizing and holding-period design. The current
+> system keeps the leaderboard as a screen, uses LLM outcome forecasts with
+> deterministic policy/sizing, and manages bracket exits. It connects through
+> the MooMoo MCP proxy, not local OpenD, with a $100k initial challenge stake.
+> See the [current README and pipeline](../README.md) and
+> [operator runbook](runbook.md) for shipped defaults and limitations. The
+> original requirements below are retained for historical context.
+
 ## Project brief
 
 A simple automated paper-trading program for US equities. LLM agents running on **Qoder Cloud Agents** do the research and investment judgment. A thin deterministic application collects data, dispatches agents, validates proposals, enforces basic risk limits, places orders in a **MooMoo paper trading account**, and logs everything.
