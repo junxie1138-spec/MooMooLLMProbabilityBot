@@ -11,7 +11,7 @@ from moomoo_bot.broker.fake import FakeBroker
 from moomoo_bot.broker.rate_limit import RateLimiter
 from moomoo_bot.broker.session import BrokerSession
 from moomoo_bot.broker.types import NotConnectedError, OrderRequest
-from moomoo_bot.calendar import MarketCalendar, SessionInfo
+from moomoo_bot.calendar import BROKER_CACHE_SECONDS, MarketCalendar, SessionInfo
 from moomoo_bot.clock import et_date, now_utc
 from moomoo_bot.portfolio import PortfolioState
 from moomoo_bot.store.retrieval import search_evidence
@@ -65,6 +65,15 @@ def test_consumers_read_identical_snapshot(env):
     assert ps.entries_allowed() is True
 
 
+def test_set_tickers_swaps_the_polled_universe(env):
+    fake, _, _, _, _, ps = env
+    ps.refresh()
+    ps.set_tickers(["NVDA", "AAPL"])
+    fake.set_price("AAPL", 150.0)
+    snap = ps.refresh()
+    assert set(snap.quotes) == {"NVDA", "AAPL"}
+
+
 def test_state_version_monotonic_and_change_driven(env):
     fake, _, _, _, _, ps = env
     v1 = ps.refresh().state_version
@@ -105,7 +114,7 @@ def test_kill_reconnect_recovery(env):
     clock.advance(61)  # outage lasts past the staleness window
     assert ps.refresh() is ps.snapshot()  # last snapshot kept, reads fail closed
     assert ps.entries_allowed() is False
-    assert len(alerts) == 1 and "no-new-entries" in alerts[0]
+    assert len(alerts) == 1 and "New buys blocked" in alerts[0]
     ps.refresh()
     assert len(alerts) == 1  # alert once per outage, not per poll
 
@@ -139,13 +148,15 @@ def test_broker_market_state_wired_into_calendar(env):
     fake2 = FakeBroker()
     session2 = BrokerSession(fake2, sleep=lambda s: None)
     session2.connect()
-    calendar = MarketCalendar()
+    monotonic = [0.0]
+    calendar = MarketCalendar(clock=lambda: monotonic[0])
     PortfolioState(session2, EvidenceStore(), tickers=TICKERS,
                    now=clock, calendar=calendar)
     today = et_date(clock())
     assert calendar.session(today).is_open is True  # broker agrees with local
     fake2.get_market_state = lambda d: SessionInfo(d, is_open=False)
     clock.advance(1)  # the per-tick memo observes a broker flip on the next tick
+    monotonic[0] += BROKER_CACHE_SECONDS
     assert calendar.session(today).is_open is False  # conservative closed wins
     tomorrow = today + timedelta(days=1)
     assert calendar.session(tomorrow).source == "local"  # endpoint is current-state only

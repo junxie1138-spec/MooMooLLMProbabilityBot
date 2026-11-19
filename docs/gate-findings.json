@@ -2,72 +2,72 @@
   {
     "gate": 1,
     "name": "Paper (SIMULATE) reachable; quote type (real-time/delayed/synthetic)",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "pass",
+    "detail": "SIMULATE reachable; NVDA last=153.965 roundtrip=769ms quote_age=0s \u21d2 real-time",
     "affected_sections": "\u00a717.2, \u00a710.1",
     "fallback": "No paper reachability \u21d2 S1 cannot complete; do not build execution against assumptions. Transient MCP transport faults are bounded by BrokerSession's supervised reconnect; an unapproved moomoo OAuth consent is a stop condition, not a gateway fault."
   },
   {
     "gate": 2,
     "name": "Client order IDs persisted + echoed; duplicate submission rejected/detectable",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "fail",
+    "detail": "id_echoed=True duplicate_rejected=False",
     "affected_sections": "\u00a710.1",
     "fallback": "Client IDs not persisted/echoed or duplicates not rejected \u21d2 \u00a710.1 intent-ledger reconciliation becomes MANDATORY in S11: match (ticker, side, qty, price, time window) + operator confirmation before resubmitting anything ambiguous."
   },
   {
     "gate": 3,
     "name": "Fractional share support in paper",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "fail",
+    "detail": "0.5-share order error: sim_trade_input_order: ret_code=-5 backend business error",
     "affected_sections": "\u00a78.1",
     "fallback": "No fractional shares \u21d2 round target-weight sizing to whole shares in S10; min_trade_notional prevents dust orders."
   },
   {
     "gate": 4,
     "name": "Fee reporting in paper trades",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "fail",
+    "detail": "no fill during probe window (outside session?)",
     "affected_sections": "\u00a716.1",
     "fallback": "No fee reporting \u21d2 \u00a716.1 control arm uses an explicit configured fee model; results stated as gross of fees (upper bound on edge)."
   },
   {
     "gate": 5,
     "name": "Quote latency and entitlement tier",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "pass",
+    "detail": "quote age 0s; MCP data_time is exchange epoch ms normalized to UTC; entitlement tier is reported as observed latency only",
     "affected_sections": "\u00a75.1, \u00a79.1",
     "fallback": "Delayed quotes \u21d2 state_stale_seconds must exceed the delay or every order blocks; re-tune staleness gate in S4/S10 against measured latency. MCP quote timestamps are exchange epoch milliseconds (data_time) normalized to UTC, so no timezone assumption is needed; entitlement tier is reported as observed latency only."
   },
   {
     "gate": 6,
     "name": "Extended-hours order support",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "pass",
+    "detail": "extended-hours flag accepted (state=submitted); verify fill behavior outside session before enabling allow_extended_hours",
     "affected_sections": "\u00a715, \u00a79.4",
     "fallback": "No extended-hours support \u21d2 allow_extended_hours stays false; outside-session exits queue as market-on-open (\u00a79.4, \u00a710.4)."
   },
   {
     "gate": 7,
     "name": "Order modify/cancel APIs",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "pass",
+    "detail": "modify ok; cancel ok",
     "affected_sections": "\u00a710.2",
     "fallback": "No cancel \u21d2 order expiry (\u00a710.2) cannot cancel; switch partial_fill_policy to leave-tracked-with-expiry and rely on DAY TIF; re-verify S11 design. Modify is optional: \u00a710.2 only needs cancel, so modify-unsupported with working cancel still passes."
   },
   {
     "gate": 8,
     "name": "Rate limits on order and quote calls",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "pass",
+    "detail": "15 order queries in 4.6s (3.3/s, 0 err); 10 quote calls in 1.8s (5.6/s, 0 err); set broker.rate_limits at or below observed throughput",
     "affected_sections": "\u00a717.1",
     "fallback": "Observed rate limits \u21d2 update broker.rate_limits config; wrapper already throttles."
   },
   {
     "gate": 9,
     "name": "Market-state / calendar endpoint reliability",
-    "status": "pending",
-    "detail": "moomoo OAuth consent pending (moomoo MCP connection requires operator authorization: https://webapi.moomoo.com/oauth2/authorize/confirm?client_id=5d4bf94b-4d4e-4521-bf24-5a335a989ffe&code_challenge=NgCmTQmh8ZxvypN31IqDERdm1nGGLGMbzaqfyYVNxjM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fmcp.qoder.com%2Fapi%2Fmcp%2Foauth_callback&resource=https%3A%2F%2Fmcp.moomoo.com&response_type=code&scope=quote%3Aread+quote%3Awrite+trade%3Aread+trade%3Awrite&state=user.tMzxRYOB7fj5DBuGpWiMt2vGofwOZts84PelzwDyDuY). Approve the connector in Qoder or open the authorization URL, then re-run this probe.",
+    "status": "pass",
+    "detail": "broker open=True local open=True agree=True",
     "affected_sections": "\u00a715",
     "fallback": "Unreliable market-state endpoint \u21d2 local calendar table is authoritative; broker mismatches logged, conservative closed wins (\u00a715). The endpoint reports the CURRENT state only, so it is queried for today in ET; the local table owns every other date."
   }

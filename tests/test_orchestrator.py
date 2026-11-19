@@ -11,13 +11,13 @@ import pytest
 from moomoo_bot.broker.fake import FakeBroker
 from moomoo_bot.broker.rate_limit import RateLimiter
 from moomoo_bot.broker.session import BrokerSession
-from moomoo_bot.broker.types import OrderRequest
+from moomoo_bot.broker.types import NotConnectedError, OrderRequest
 from moomoo_bot.calendar import MarketCalendar
-from moomoo_bot.clock import ET
+from moomoo_bot.clock import ET, parse_utc
 from moomoo_bot.config import ConfigSnapshot
 from moomoo_bot.execution import ExecutionEngine, PRIORITY_RANK
 from moomoo_bot.interpret import AgentError, BudgetLedger, QcaClient
-from moomoo_bot.orchestrator import Orchestrator
+from moomoo_bot.orchestrator import Orchestrator, horizon_review_deadline
 from moomoo_bot.portfolio import PortfolioState
 from moomoo_bot.store.decision_log import append_transition, current_state
 from moomoo_bot.store.schemas import TERMINAL_DECISION_STATES, SchemaError
@@ -344,6 +344,54 @@ def test_scheduled_review_dedup_survives_restart(env):
     assert e["triggers"].dequeue() is None
 
 
+def test_horizon_review_deadline_buckets(env):
+    e = env
+    config = make_config()
+    now = e["clock"]()
+    assert horizon_review_deadline("a few hours", now, config) == now + timedelta(hours=4)
+    assert horizon_review_deadline("2-5 trading days", now, config) == now + timedelta(days=3)
+    assert horizon_review_deadline("weeks", now, config) == now + timedelta(days=14)
+    assert horizon_review_deadline("sometime", now, config) == now + timedelta(days=3)
+    assert horizon_review_deadline("", now, config) is None
+
+
+def test_thesis_stores_horizon_review_deadline(env):
+    e = env
+    e["orch"].run(e["cycle"])
+    thesis = e["store"].latest("thesis", subject="NVDA")
+    assert thesis.payload["horizon"] == "weeks"
+    assert parse_utc(thesis.payload["review_by"]) == e["clock"]() + timedelta(days=14)
+
+
+def test_horizon_review_fires_once_and_hold_renews(env):
+    e = env
+    seed_position(e)
+    e["orch"].run(e["cycle"])
+    review_by = parse_utc(e["store"].latest("thesis", subject="NVDA").payload["review_by"])
+    e["clock"].t = review_by + timedelta(seconds=1)
+    due = e["orch"].horizon_reviews_due()
+    assert [d["ticker"] for d in due] == ["NVDA"]
+    assert e["orch"].horizon_reviews_due() == []  # one review per thesis
+    cycle = e["triggers"].dequeue()
+    assert cycle is not None and cycle.triggers[0]["kind"] == "horizon_review"
+    e["transport"].prop = proposal(e["iid"], action="hold", target=0.10, horizon="days")
+    e["orch"].run(cycle)  # an explicit hold renews the thesis deadline
+    renewed = e["store"].latest("thesis", subject="NVDA")
+    assert renewed.payload["status"] == "active"
+    assert renewed.payload["horizon"] == "days"
+    assert parse_utc(renewed.payload["review_by"]) == e["clock"]() + timedelta(days=3)
+
+
+def test_horizon_review_bypasses_research_cooldown(env):
+    e = env
+    now = e["clock"]()
+    e["orch"]._research_seen["NVDA"] = (now, frozenset())
+    cycle = CycleInput(cycle_id="c-hz", ticker="NVDA", lane="slow",
+                       interpretation_ids=[], source_item_ids=[],
+                       triggers=[{"kind": "horizon_review"}])
+    assert e["orch"]._cooldown_reason(cycle, now, 900.0, False) is None
+
+
 def test_revision_failure_abandons_from_criticized(env):
     e = env
     e["transport"].fail_task = "revise"
@@ -602,20 +650,18 @@ def test_critic_and_revision_receive_validated_analysts(env):
     assert contexts["critique"]["analyst_outputs"] == contexts["revise"]["analyst_outputs"]
 
 
-@pytest.mark.parametrize("fault", ["shape", "ticker", "citation", "extra_field"])
+@pytest.mark.parametrize("fault", ["shape", "ticker", "extra_field"])
 def test_invalid_analyst_is_logged_and_not_used(env, fault):
     e = env
     original = e["transport"].dispatch
 
     def dispatch(role, task, context, timeout):
         raw, tokens = original(role, task, context, timeout)
-        if role == "news_macro_analyst":
+        if role == "news_macro_analyst" and task == "analyze":
             if fault == "shape":
                 raw = []
             elif fault == "ticker":
                 raw["ticker"] = "MADE_UP"
-            elif fault == "citation":
-                raw["material_events"][0]["evidence_ids"] = ["e99"]
             else:
                 raw["action"] = "buy"
         return raw, tokens
@@ -628,6 +674,95 @@ def test_invalid_analyst_is_logged_and_not_used(env, fault):
     output = next(r.payload for r in e["store"].query(type="extraction", limit=200)
                   if r.payload.get("agent_role") == "news_macro_analyst")
     assert output["error"]
+
+
+def test_unknown_analyst_citations_are_stripped_without_a_repair(env):
+    e = env
+    original = e["transport"].dispatch
+
+    def dispatch(role, task, context, timeout):
+        raw, tokens = original(role, task, context, timeout)
+        if role == "news_macro_analyst" and task == "analyze":
+            raw["material_events"][0]["evidence_ids"] = ["e99"]
+        return raw, tokens
+
+    e["transport"].dispatch = dispatch
+    e["orch"].run(e["cycle"])
+    context = next(c for _, task, c in e["transport"].contexts if task == "propose")
+    output = context["analyst_outputs"]["news_macro_analyst"]
+    assert output["material_events"][0]["evidence_ids"] == []
+    assert ("news_macro_analyst", "repair") not in e["transport"].calls
+    dropped = [r.payload for r in e["store"].query(type="extraction", limit=200)
+               if r.payload.get("kind") == "evidence_ids_dropped"]
+    assert dropped and dropped[0]["output"]["dropped_evidence_ids"] == ["e99"]
+
+
+def test_string_factor_lists_are_coerced_without_a_repair(env):
+    e = env
+    original = e["transport"].dispatch
+
+    def dispatch(role, task, context, timeout):
+        raw, tokens = original(role, task, context, timeout)
+        if role == "fundamental_analyst" and task == "analyze":
+            raw["positive_factors"] = ["datacenter demand"]
+        return raw, tokens
+
+    e["transport"].dispatch = dispatch
+    e["orch"].run(e["cycle"])
+    context = next(c for _, task, c in e["transport"].contexts if task == "propose")
+    output = context["analyst_outputs"]["fundamental_analyst"]
+    assert output["positive_factors"] == [{"factor": "datacenter demand", "evidence_ids": []}]
+    assert ("fundamental_analyst", "repair") not in e["transport"].calls
+
+
+def test_analyst_schema_failure_gets_one_repair(env):
+    e = env
+    original = e["transport"].dispatch
+    seen = []
+
+    def dispatch(role, task, context, timeout):
+        seen.append((role, task))
+        if role == "fundamental_analyst" and task == "analyze" \
+                and seen.count((role, task)) == 1:
+            raw, tokens = original(role, task, context, timeout)
+            del raw["confidence"]
+            return raw, tokens
+        if role == "fundamental_analyst" and task == "repair":
+            return original(role, "analyze", context, timeout)
+        return original(role, task, context, timeout)
+
+    e["transport"].dispatch = dispatch
+    e["orch"].run(e["cycle"])
+    context = next(c for _, task, c in e["transport"].contexts if task == "propose")
+    assert "fundamental_analyst" in context["analyst_outputs"]
+    assert ("fundamental_analyst", "repair") in seen
+    invalid = [r.payload for r in e["store"].query(type="extraction", limit=200)
+               if r.payload.get("kind") == "agent_output_invalid"]
+    assert invalid and invalid[0]["agent_role"] == "fundamental_analyst"
+    assert "confidence" in invalid[0]["error"]
+
+
+def test_unrepairable_citations_are_dropped_not_the_analyst(env):
+    e = env
+    original = e["transport"].dispatch
+
+    def dispatch(role, task, context, timeout):
+        if role == "fundamental_analyst" and task == "repair":
+            raw, tokens = original(role, "analyze", context, timeout)
+        else:
+            raw, tokens = original(role, task, context, timeout)
+        if role == "fundamental_analyst" and task in ("analyze", "repair"):
+            raw["positive_factors"][0]["evidence_ids"] = ["e99"]
+        return raw, tokens
+
+    e["transport"].dispatch = dispatch
+    e["orch"].run(e["cycle"])
+    context = next(c for _, task, c in e["transport"].contexts if task == "propose")
+    output = context["analyst_outputs"]["fundamental_analyst"]
+    assert output["positive_factors"][0]["evidence_ids"] == []
+    dropped = [r.payload for r in e["store"].query(type="extraction", limit=200)
+               if r.payload.get("kind") == "evidence_ids_dropped"]
+    assert dropped and dropped[0]["output"]["dropped_evidence_ids"] == ["e99"]
 
 
 @pytest.mark.parametrize("repair", [False, True])
@@ -780,3 +915,150 @@ def test_safety_reserve_is_bounded_not_an_exemption(env):
     did = e["store"].query(type="decision", limit=1)[0].id
     assert current_state(e["store"], did) == "abandoned"
     assert any("per-cycle token budget" in a for a in e["alerts"])
+
+
+# -- repeat-research cooldown --------------------------------------------------
+
+
+def _cycle_with(e, cycle_id, interp_ids=None):
+    return CycleInput(cycle_id=cycle_id, ticker="NVDA", lane="fast",
+                      interpretation_ids=interp_ids or [e["iid"]],
+                      source_item_ids=[e["sid"]],
+                      triggers=[{"kind": "interpretation", "priority": 0.8}])
+
+
+def test_repeat_cycle_without_new_evidence_skips_research(env):
+    e = env
+    orch = _orch_with_budget(e, **{"budgets.research_cooldown_seconds": 900})
+    orch.run(_cycle_with(e, "c-first"))
+    assert ("research_decision", "propose") in e["transport"].calls
+
+    e["transport"].calls.clear()
+    orch.run(_cycle_with(e, "c-repeat"))
+    assert e["transport"].calls == []
+    did = e["store"].query(type="decision", limit=1)[0].id
+    assert current_state(e["store"], did) == "abandoned"
+    reasons = [t.payload.get("reason", "") for t in
+               e["store"].query(type="decision_transition", subject=did, limit=100)]
+    assert any("research cooldown" in r for r in reasons)
+
+    # new evidence in the cycle bypasses the cooldown
+    cid = e["store"].append(
+        "interpretation", {"ticker": "NVDA", "relevant": True, "sentiment": "bullish",
+                           "category": "earnings", "thesis_impact": "supports",
+                           "importance": 0.8, "supporting_evidence": [], "uncertainty": 0.2,
+                           "abstain": False, "reasoning_summary": "more detail",
+                           "source_item_id": e["sid"], "source": "news"},
+        producer="test", subject=e["sid"], recorded_at=e["clock"]())
+    orch.run(_cycle_with(e, "c-new-evidence", [e["iid"], cid]))
+    assert ("research_decision", "propose") in e["transport"].calls
+
+    # the window expires even with no new evidence
+    e["transport"].calls.clear()
+    e["clock"].advance(901)
+    orch.run(_cycle_with(e, "c-expired"))
+    assert ("research_decision", "propose") in e["transport"].calls
+
+
+def test_risk_reducing_cycle_bypasses_research_cooldown(env):
+    e = env
+    orch = _orch_with_budget(e, **{"budgets.research_cooldown_seconds": 900})
+    orch.run(_cycle_with(e, "c-first"))
+    e["transport"].calls.clear()
+    reduce_cycle = CycleInput(
+        cycle_id="c-reduce", ticker="NVDA", lane="slow",
+        interpretation_ids=[e["iid"]], source_item_ids=[e["sid"]],
+        triggers=[{"kind": "leaderboard_reduce", "priority": 0.8}])
+    orch.run(reduce_cycle)
+    assert ("research_decision", "propose") in e["transport"].calls
+
+
+def test_entry_cycle_bypasses_research_cooldown(env):
+    e = env
+    orch = _orch_with_budget(e, **{"budgets.research_cooldown_seconds": 900})
+    orch.run(_cycle_with(e, "c-first"))
+    e["transport"].calls.clear()
+    entry_cycle = CycleInput(
+        cycle_id="c-entry", ticker="NVDA", lane="slow",
+        interpretation_ids=[e["iid"]], source_item_ids=[e["sid"]],
+        triggers=[{"kind": "leaderboard_entry", "priority": 0.8}])
+    orch.run(entry_cycle)
+    assert ("research_decision", "propose") in e["transport"].calls
+
+
+def test_safety_critical_cycle_bypasses_research_cooldown(env):
+    e = env
+    orch = _orch_with_budget(e, **{"budgets.research_cooldown_seconds": 900})
+    orch.run(_cycle_with(e, "c-first"))
+    e["transport"].calls.clear()
+    orch.run(_halt_cycle(e))
+    assert ("research_decision", "propose") in e["transport"].calls
+
+
+# -- critic skipped when a buy cannot execute ----------------------------------
+
+
+def test_critic_skipped_outside_regular_session(env):
+    e = env
+    e["clock"].t = datetime(2026, 11, 16, 17, 0, tzinfo=ET)
+    e["portfolio"].refresh()
+    e["orch"].run(e["cycle"])
+    assert ("research_decision", "propose") in e["transport"].calls
+    assert ("critic", "critique") not in e["transport"].calls
+
+
+def test_critic_still_runs_outside_session_when_extended_hours_enabled(env):
+    e = env
+    e["clock"].t = datetime(2026, 11, 16, 17, 0, tzinfo=ET)
+    e["portfolio"].refresh()
+    orch = _orch_with_budget(e, **{"market.allow_extended_hours": True})
+    orch.run(e["cycle"])
+    assert ("critic", "critique") in e["transport"].calls
+
+
+def test_critic_skipped_when_entry_gate_blocks(env):
+    e = env
+    orch = Orchestrator(e["store"], e["config"], e["client"], e["portfolio"],
+                        e["validator"], e["engine"], MarketCalendar(),
+                        trigger_engine=e["triggers"], now=e["clock"],
+                        alert=e["alerts"].append,
+                        entry_gate=lambda ticker: "rank 9 is outside the tradeable top 5")
+    orch.run(e["cycle"])
+    assert ("research_decision", "propose") in e["transport"].calls
+    assert ("critic", "critique") not in e["transport"].calls
+
+
+def test_critic_never_skipped_for_sell_even_when_entry_gate_blocks(env):
+    e = env
+    seed_position(e, "NVDA", 10.0)
+    e["transport"].prop = proposal(e["iid"], action="sell", target=0.0)
+    e["transport"].revised = proposal(e["iid"], action="sell", target=0.0)
+    orch = Orchestrator(e["store"], e["config"], e["client"], e["portfolio"],
+                        e["validator"], e["engine"], MarketCalendar(),
+                        trigger_engine=e["triggers"], now=e["clock"],
+                        alert=e["alerts"].append,
+                        entry_gate=lambda ticker: "rank 9 is outside the tradeable top 5")
+    orch.run(e["cycle"])
+    assert ("critic", "critique") in e["transport"].calls
+
+
+def test_stale_snapshot_is_refreshed_so_the_critic_runs(env):
+    e = env
+    e["clock"].advance(120)  # fixture refreshed at 10:00, stale window is 60s
+    e["orch"].run(e["cycle"])
+    assert ("research_decision", "propose") in e["transport"].calls
+    assert ("critic", "critique") in e["transport"].calls  # agent latency, not a gateway outage
+
+
+def test_critic_skipped_when_gateway_is_down(env):
+    e = env
+    e["clock"].advance(120)
+
+    def refuse():
+        raise NotConnectedError("gateway down")
+
+    e["fake"].connect = refuse
+    e["fake"].drop_connection()
+    e["orch"].run(e["cycle"])
+    assert ("research_decision", "propose") in e["transport"].calls
+    assert ("critic", "critique") not in e["transport"].calls

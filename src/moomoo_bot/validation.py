@@ -71,7 +71,11 @@ def _agent_validator(role: str) -> Draft202012Validator:
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 
-def validate_agent_output(role: str, raw: Any, context: dict) -> None:
+def validate_agent_output(role: str, raw: Any, context: dict, *,
+                          strict_evidence: bool = True) -> list[str]:
+    """Schema + ticker + citation validation. With strict_evidence=False an
+    unknown citation is stripped instead of rejected; the dropped ids are
+    returned so the caller can audit them."""
     try:
         _agent_validator(role).validate(raw)
     except ValidationError as exc:
@@ -82,13 +86,21 @@ def validate_agent_output(role: str, raw: Any, context: dict) -> None:
                  for e in context.get(key, [])}
     if context.get("features_id"):
         available.add(context["features_id"])
+    dropped: list[str] = []
 
     def check(node: Any) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
-                if key == "evidence_ids" and not set(value) <= available:
-                    raise SchemaError(f"{role}: evidence_ids must reference supplied evidence")
-                check(value)
+                if key == "evidence_ids":
+                    unknown = [i for i in value if i not in available]
+                    if unknown and strict_evidence:
+                        shown = ", ".join(str(i) for i in unknown[:3])
+                        raise SchemaError(f"{role}: evidence_ids must reference supplied "
+                                          f"evidence (unknown: {shown})")
+                    if unknown:
+                        dropped.extend(str(i) for i in unknown)
+                        node[key] = [i for i in value if i in available]
+                check(node[key])
         elif isinstance(node, list):
             for value in node:
                 check(value)
@@ -96,6 +108,7 @@ def validate_agent_output(role: str, raw: Any, context: dict) -> None:
             raise SchemaError(f"{role}: numeric fields must be finite")
 
     check(raw)
+    return dropped
 
 
 def coerce_proposal(raw: dict[str, Any]) -> Proposal:
@@ -329,7 +342,7 @@ class ProposalValidator:
             return ValidationResult(False, [f"citation: {v}" for v in violations],
                                     repairable=True)
 
-        snapshot = self._portfolio.snapshot()
+        snapshot = self._portfolio.ensure_fresh()
         if snapshot is None or not snapshot.is_fresh(self._now(), self._stale_seconds):
             return ValidationResult(False, ["stale or missing portfolio snapshot"])
         age = self._portfolio.quote_age_seconds(proposal.ticker)

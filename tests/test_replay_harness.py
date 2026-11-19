@@ -25,9 +25,9 @@ _spec = importlib.util.spec_from_file_location("replay_harness", _ROOT / "replay
 replay = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(replay)
 
-ACC = replay.HARNESS_ACCOUNT       # 5828025: the only book this harness may touch
-COMPETITION = "5830191"            # production's pin (config/config.yaml) — never here
-OTHER_BOOK = "5829978"
+ACC = replay.HARNESS_ACCOUNT       # the only book this harness may touch
+COMPETITION = "5829978"            # the contest book — never touched by the harness
+OTHER_BOOK = "5827153"
 PRICES = {"NVDA": 100.0, "AMD": 120.0, "GOOGL": 170.0, "MU": 90.0, "TSLA": 240.0}
 TITLE = "US Margin Account [Paper Trading]"
 
@@ -128,7 +128,7 @@ def test_check_account_refuses_every_book_but_the_pinned_one():
     assert replay.check_account(ACC) == ACC
     with pytest.raises(replay.HarnessAccountError, match="competition"):
         replay.check_account(COMPETITION)
-    for other in (OTHER_BOOK, "5827152", "1", "  ", "5828025 ", "05828025"):
+    for other in (OTHER_BOOK, "5827150", "1", "  ", f"{ACC} ", f"0{ACC}"):
         with pytest.raises(replay.HarnessAccountError, match="not authorized"):
             replay.check_account(other)
 

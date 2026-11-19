@@ -334,17 +334,23 @@ class FeedRunner:
     """Polls enabled connectors, dedupes, appends to the store, tracks health."""
 
     def __init__(self, store: EvidenceStore, connectors: dict[str, object], *,
-                 now: Callable[[], datetime] = now_utc):
+                 now: Callable[[], datetime] = now_utc,
+                 max_item_age_seconds: float | None = None):
         self._store = store
         self._connectors = connectors
         self._now = now
+        # Google News RSS serves evergreen quote pages years old; without a
+        # cutoff a first poll buries fresh items under ancient ones for hours.
+        self._max_age = max_item_age_seconds
         self.health: dict[str, dict] = {
-            name: {"items": 0, "duplicates": 0, "errors": 0, "last_success": None}
+            name: {"items": 0, "duplicates": 0, "errors": 0, "stale": 0, "last_success": None}
             for name in connectors
         }
 
     def poll_once(self) -> int:
         appended = 0
+        cutoff = (self._now() - timedelta(seconds=self._max_age)
+                  if self._max_age is not None else None)
         for name, connector in self._connectors.items():
             health = self.health[name]
             try:
@@ -356,6 +362,9 @@ class FeedRunner:
             health["last_success"] = to_utc_iso(self._now())
             for item in items:
                 try:
+                    if cutoff is not None and item.effective_at < cutoff:
+                        health["stale"] += 1
+                        continue
                     key = item.dedupe_key
                     if self._store.latest("feed_item", subject=key) is not None:
                         health["duplicates"] += 1

@@ -28,6 +28,8 @@ from .types import (
     OrderStatus,
     Position,
     Quote,
+    RateLimitError,
+    ScreenRow,
 )
 
 log = logging.getLogger(__name__)
@@ -65,11 +67,13 @@ class BrokerSession:
         *,
         rate_limiter: RateLimiter | None = None,
         backoff_seconds: list[float] | None = None,
+        rate_limit_retries: int = 2,
         sleep=time.sleep,
     ):
         self._t = transport
         self._rl = rate_limiter or RateLimiter()
         self._backoff = backoff_seconds or [1, 2, 5, 10, 30, 60]
+        self._rate_retries = rate_limit_retries
         self._sleep = sleep
         self._connected = False
 
@@ -109,24 +113,39 @@ class BrokerSession:
         return False
 
     def _call(self, kind: str, method: str, *args, **kwargs):
-        if not self.connected:
-            # One supervised reconnect attempt, then fail closed.
-            if not self.reconnect():
-                raise NotConnectedError(f"gateway down; {method} fails closed")
-        self._rl.acquire(kind)
-        try:
-            return getattr(self._t, method)(*args, **kwargs)
-        except NotConnectedError:
-            self._connected = False
-            # A submission/modification may already have been accepted before the
-            # response was lost; retrying risks a double order. Fail closed and let
-            # S11's intent ledger reconcile. Reads and cancel are safe to retry once.
-            if method in ("submit_order", "modify_order"):
-                raise
-            if self.reconnect():
+        fn = getattr(self._t, method)
+        reconnected = False
+        rate_attempt = 0
+        while True:
+            if not self.connected:
+                # One supervised reconnect attempt, then fail closed.
+                if not self.reconnect():
+                    raise NotConnectedError(f"gateway down; {method} fails closed")
+            try:
                 self._rl.acquire(kind)
-                return getattr(self._t, method)(*args, **kwargs)
-            raise
+            except TimeoutError as exc:
+                # the limiter is part of the broker contract: callers already
+                # handle BrokerError (bars sweep, quotes, orders), not TimeoutError
+                raise RateLimitError(f"rate limiter: {exc}") from exc
+            try:
+                return fn(*args, **kwargs)
+            except NotConnectedError:
+                self._connected = False
+                # A submission/modification may already have been accepted before
+                # the response was lost; retrying risks a double order. Fail closed
+                # and let S11's intent ledger reconcile. Reads and cancel retry once.
+                if method in ("submit_order", "modify_order") or reconnected:
+                    raise
+                reconnected = True
+            except RateLimitError:
+                # -11 means the shared quota is spent; retrying at the same rate
+                # extends the outage. Orders are never retried (they may be live).
+                if method in ("submit_order", "modify_order") or rate_attempt >= self._rate_retries:
+                    raise
+                rate_attempt += 1
+                self._rl.penalize(kind)
+                log.warning("broker rate limit on %s — cooling down (retry %d/%d)",
+                            method, rate_attempt, self._rate_retries)
 
     # -- quotes -----------------------------------------------------------------
 
@@ -136,8 +155,19 @@ class BrokerSession:
     def get_quote(self, ticker: str) -> Quote:
         return self._call("quote", "get_quote", ticker)
 
+    def get_quotes(self, tickers: list[str]) -> list[Quote]:
+        return self._call("quote", "get_quotes", tickers)
+
     def get_instrument_info(self, tickers: list[str]) -> list[InstrumentInfo]:
         return self._call("quote", "get_instrument_info", tickers)
+
+    @property
+    def screener_available(self) -> bool:
+        """Discovery is optional: a transport without a screener simply skips it."""
+        return callable(getattr(self._t, "screen_us_stocks", None))
+
+    def screen_us_stocks(self, **kwargs) -> list[ScreenRow]:
+        return self._call("quote", "screen_us_stocks", **kwargs)
 
     # -- intraday bars (plan P1) ----------------------------------------------------
 

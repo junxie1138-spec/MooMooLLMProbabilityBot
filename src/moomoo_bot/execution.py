@@ -4,8 +4,8 @@ startup recovery (PRD §10/§6.4, plan S11).
 The broker is the authoritative fill ledger; the intent ledger records
 attempts only. "Unknown is a state, not a retry": an undetermined order
 blocks that ticker's entries until reconciled, never blindly resubmitted.
-Gate 2 is pending (docs/gate-findings.md) ⇒ intent-ledger reconciliation
-with operator confirmation for ambiguous matches is MANDATORY.
+Gate 2 fails (docs/gate-findings.md: duplicates not rejected) ⇒ intent-ledger
+reconciliation with operator confirmation for ambiguous matches is MANDATORY.
 Only `approved` decisions may create orders; risk/flatten exits are authored
 deterministically and bypass the agent path (§9.4).
 """
@@ -150,7 +150,8 @@ class ExecutionEngine:
                 self._transition(did, "abandoned", actor="operator",
                                  reason="operator preemption dropped pending entry")
                 if self._alert:
-                    self._alert(f"pending entry {did} dropped by operator preemption")
+                    self._alert(f"Pending buy dropped by operator stop — decision "
+                                f"{did[:8]} cancelled.")
         return [item["decision_id"] for item in dropped]
 
     def cancel_open_orders(self, reason: str, *, entries_only: bool = False) -> int:
@@ -169,8 +170,8 @@ class ExecutionEngine:
             else:
                 failed.append(rec.payload["client_order_id"])
         if failed and self._alert:
-            self._alert(f"cancel failed for {len(failed)} order(s) still live: "
-                        f"{', '.join(failed)}")
+            self._alert(f"Could not cancel {len(failed)} order(s) — still live at "
+                        f"the broker: {', '.join(failed)}.")
         return cancelled
 
     def _order_priority(self, rec: Record) -> str:
@@ -407,7 +408,8 @@ class ExecutionEngine:
                 log.error("MOO exit for %s failed (%s) — kept for retry",
                           moo["ticker"], exc)
                 if self._alert:
-                    self._alert(f"MOO exit submission failed for {moo['ticker']}: {exc}")
+                    self._alert(f"After-hours sell-at-open order for {moo['ticker']} "
+                                f"failed — will retry: {exc}")
                 index += 1
                 continue
             outcomes.append(outcome)
@@ -602,7 +604,9 @@ class ExecutionEngine:
                               reason="submission outcome undetermined")
             self._blocked_tickers.add(ticker)
             if self._alert:
-                self._alert(f"order {coid} unknown — {ticker} entries blocked until reconciled")
+                self._alert(f"Order for {ticker} status unclear (may or may not be "
+                            f"placed) — new {ticker} buys blocked until it is checked "
+                            f"({coid}).")
             if self.on_reconciliation_anomaly:
                 self.on_reconciliation_anomaly(ticker, f"order {coid} unknown after gateway loss")
             return "unknown"

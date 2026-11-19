@@ -1,4 +1,22 @@
-"""Read-only v2 evidence audit and pinned-paper broker probe for llmagentsweeper."""
+"""Read-only v2 evidence audit and pinned-paper broker probe for llmagentsweeper.
+
+Probe mode calls the moomoo MCP proxy through the bot's pinned transport, but only
+a whitelist of read-only tools. Trade tools (input/cancel/modify) are refused
+outright, and every account-scoped call is forced onto broker.paper_acc_id —
+this script cannot trade or touch another account.
+
+Usage:
+    uv run python scripts/localagentsweeper.py --list
+    uv run python scripts/localagentsweeper.py sim_trade_position_list
+    uv run python scripts/localagentsweeper.py sim_trade_history_order_list '{"start":"2026-11-18","end":"2026-11-18"}'
+    uv run python scripts/localagentsweeper.py quote_stock_quote '{"code_list":["US.NVDA"]}'
+    uv run python scripts/localagentsweeper.py --audit --since 2026-11-18T00:00:00Z --until 2026-11-19T00:00:00Z
+
+Account-scoped calls get integer `market` (the broker rejects a missing/non-integer
+one with ret_code -3/-5). History order queries translate `start`/`end` dates to
+the microsecond epoch window the broker expects. Audit mode reads the evidence
+store read-only; it makes no broker or agent calls.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +27,7 @@ import sqlite3
 import sys
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -350,6 +368,36 @@ def _audit_snapshot(db, records: list[dict], start: str, end: str, config) -> di
     }
 
 
+def _micros(value, *, end_of_day: bool = False) -> int:
+    """ISO date/datetime or epoch number → microseconds (broker time unit)."""
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value).strip()
+    if text.isdigit():
+        return int(text)
+    ts = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+    seconds = int(ts.timestamp())
+    if end_of_day and len(text) == 10:  # date-only end includes that whole day
+        return (seconds + 86_400) * 1_000_000 - 1
+    return seconds * 1_000_000
+
+
+def tool_args(tool: str, args: dict, *, acc_id: str, market_id: int) -> dict:
+    """Force account scope and give the broker the parameter shapes it requires."""
+    args = dict(args)
+    if tool.startswith("sim_trade_") and tool != "sim_trade_account_list":
+        args["acc_id"] = acc_id
+        args["market"] = int(market_id)
+        if tool == "sim_trade_history_order_list":
+            for src, dst in (("start", "time_begin"), ("end", "time_end")):
+                if src in args:
+                    args[dst] = _micros(args.pop(src), end_of_day=(src == "end"))
+            args.setdefault("page_size", 100)
+    return args
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="read-only v2 evidence audit / pinned-paper broker probe")
     parser.add_argument("tool", nargs="?", help="whitelisted MCP tool name")
@@ -402,8 +450,8 @@ def main(argv: list[str] | None = None) -> int:
     client = build_transport(cfg.current(), secrets)
     try:
         client.connect()  # fail-closed: verifies the pinned account and market
-        if opts.tool.startswith("sim_trade_") and opts.tool != "sim_trade_account_list":
-            args["acc_id"] = client.acc_id
+        args = tool_args(opts.tool, args, acc_id=client.acc_id,
+                         market_id=client.market_id)
         data = client._mcp.call(opts.tool, args)
     except MCPAuthRequired as exc:
         print(f"operator OAuth consent pending: {exc}", file=sys.stderr)
@@ -414,7 +462,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         client.close()
     print(json.dumps(data, indent=2, default=str))
-    return 0
+    # A tool-level failure must be visible to the calling agent, not exit 0.
+    return 0 if data.get("ret_code") in (None, 0) else 1
 
 
 if __name__ == "__main__":

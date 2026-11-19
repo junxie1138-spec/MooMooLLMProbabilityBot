@@ -323,6 +323,12 @@ class TriggerEngine:
             if ticker in self._running:
                 continue
             cycle = self._queued.pop(ticker)
+            if not cycle["triggers"]:
+                # a requeue that carries only already-seen inputs has nothing to
+                # act on; running it would spend research tokens on no event
+                log.warning("dropping cycle %s for %s: no triggers",
+                            cycle["cycle_id"], ticker)
+                continue
             interp_ids, source_ids = self._reread_inputs(ticker, cycle)
             # the runner gets copies; remember what was delivered so merges
             # arriving mid-cycle can be re-queued at cycle_done (§6.4)

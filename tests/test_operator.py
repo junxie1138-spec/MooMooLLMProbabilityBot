@@ -196,7 +196,7 @@ def test_liveness_alert_during_session(env):
     e["controls"].record_activity()
     e["clock"].advance(61 * 60)
     assert e["controls"].check_liveness() is True
-    assert any("liveness" in s for s in e["sent"])
+    assert any("No trading activity" in s for s in e["sent"])
     assert e["controls"].check_liveness() is False  # no repeat alert
     e["controls"].record_activity()
     e["clock"].advance(61 * 60)
@@ -292,7 +292,7 @@ def test_flatten_without_snapshot_alerts(env):
     e["portfolio"]._snapshot = None
     result = e["controls"].flatten()
     assert result["exited"] == []
-    assert any("no portfolio snapshot" in s for s in e["sent"])
+    assert any("no portfolio data" in s for s in e["sent"])
 
 
 # -- C6: pause cancel-orders keeps risk-reducing exits (§9.4) ------------------------
@@ -331,7 +331,7 @@ def test_cancel_orders_counts_only_successes(env):
     e["fake"].connect = refuse
     result = e["controls"].pause("cancel_orders")
     assert result["cancelled_orders"] == 0
-    assert any("cancel failed" in alert for alert in e["alerts"])
+    assert any("Could not cancel" in alert for alert in e["alerts"])
     del e["fake"].connect
     e["fake"].connect()
     assert e["fake"].get_open_orders()  # still live, honestly reported
@@ -383,7 +383,7 @@ def test_kill_reports_buffered_trigger_drops(env):
     e["triggers"]._buffers[("NVDA", "c1")] = {"triggers": [{}, {}]}
     result = e["controls"].kill()
     assert result["buffered_dropped"] == 2
-    assert any("buffered" in s for s in e["sent"])
+    assert any("queued trigger" in s for s in e["sent"])
 
 
 # -- A13: dropped pending entries are abandoned, not left approved --------------------
@@ -395,7 +395,7 @@ def test_flatten_abandons_dropped_pending_entries(env):
     result = e["controls"].flatten()
     assert result["dropped_entries"] == 1
     assert current_state(e["store"], did) == "abandoned"
-    assert any("dropped" in alert for alert in e["alerts"])
+    assert any("Pending buy dropped" in alert for alert in e["alerts"])
 
 
 def test_flatten_cancels_fragile_pending_exit(env):

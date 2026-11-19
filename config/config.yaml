@@ -147,8 +147,28 @@ market:
 universe:
   tickers: [NVDA, AMD, GOOGL, MU, TSLA]
   capital: 100000                      # the competition's $100k virtual stake; must match
-                                       # broker.paper_acc_id. Initial bankroll only — live
-                                       # sizing always uses broker equity, never this value.
+                                       # the contest book when pinned (5829978). The
+                                       # current test book (5827152) holds $1M. Initial
+                                       # bankroll only — live sizing always uses broker
+                                       # equity, never this value.
+
+# Daily universe discovery. One whole-market US screen (competition floors are
+# applied server-side: price, market cap, 5-day dollar volume) picks the active
+# pool that is polled intraday. Only low_vol/high_vol are rewritten; broad_etf
+# and leveraged stay hand-maintained. Held names are always kept, so a position
+# never loses its bars, spread or exit path. Fails closed: a failed or too-thin
+# screen keeps the last good universe.
+discovery:
+  enabled: true
+  run_after_et: "09:00"            # first tick at/after this ET time, once per trading day
+  retry_seconds: 900               # retry after a failed screen (no retry storm)
+  screen_limit: 300                # one page per day; 300 is the backend hard cap
+                                   # and the page is the 300 largest caps, re-ranked
+                                   # locally by 5-day dollar volume
+  active_names: 30                 # names polled intraday (15-min bars + order books)
+  min_candidates: 15               # fewer usable rows than this ⇒ no rewrite
+  high_vol_share: 0.5              # top share of the pool by 20-day range ⇒ high_vol
+  baskets: [low_vol, high_vol]
 
 # Moomoo x Qoder AI Paper Trading Agent Challenge guardrails. These are the
 # competition's rules, not tuning knobs: hard ceilings checked on every entry.
@@ -166,24 +186,26 @@ trading:
   long_only: true
   order_types: [market, marketable_limit]
   time_in_force: DAY
-  fractional_shares: auto             # auto = use only if S1 gate 3 passes
+  fractional_shares: false            # gate 3 failed 2026-11-18: whole-share sizing only
 
 broker:
   # moomoo OpenAPI MCP connector (Qoder MCP proxy). Auth uses
   # qoder_cloud.api_key from secrets.yaml; no OpenD daemon or local socket.
   mcp_url: "https://mcp.qoder.com/api/v1/mcp/servers/mcp_srv_d64477a3462e97223409dc1d8336bd21faac3c7771d41353c494f6297c221951"
-  # The ONLY account this bot may trade: the Moomoo x Qoder AI Paper Trading
-  # Agent Challenge book (US market, $100k stake). Read once at connect, never
-  # re-read per cycle, so hot config edits cannot move orders to another book.
-  # The same login also holds a generic "US Margin Account [Paper Trading]"
-  # book; leaving this unset or wrong must fail closed, not default to it.
-  paper_acc_id: 5830191
+  # The ONLY account this bot may trade. Read once at connect, never re-read
+  # per cycle, so hot config edits cannot move orders to another book. Unset or
+  # wrong fails closed; it never defaults to another book.
+  #   5829978 = "Moomoo x Qoder AI Paper Trading Agent Challenge" (contest book)
+  #   5827152 = "US Margin Account [Paper Trading]" (generic test book)
+  # Switched to 5827152 on 2026-11-18 at operator request; restore 5829978
+  # before the competition.
+  paper_acc_id: 5827152
   market_id: 100                       # US margin/short paper market
   reconnect_backoff_seconds: [1, 2, 5, 10, 30, 60]
   rate_limits:                        # conservative until S1 gate 8 verifies real limits
     order_calls_per_30s: 10
-    quote_calls_per_30s: 30
-    kline_calls_per_30s: 30           # bar sweeps budget separately from quotes
+    quote_calls_per_30s: 30           # ALL market-data reads share this quota (quotes, klines,
+                                      # order books, snapshots); live -11 burst confirmed joint
     subscribe_max_tickers: 100
 
 state:
@@ -322,6 +344,10 @@ budgets:
   daily_token_budget: 2000000
   monthly_token_budget: 30000000
   per_cycle_token_budget: 150000
+  # Discretionary research for the same ticker is not re-run inside this window
+  # unless the trigger is safety-critical, risk-reducing, or carries evidence
+  # ids the last research run did not see. 0 disables the cooldown.
+  research_cooldown_seconds: 900
   # safety-critical cycles (halt, gap, breach, kill, forced close, reconciliation
   # anomaly) get this much extra so they still finish once the ordinary allowance
   # is spent — a bounded reserve, never an uncapped cycle (§12)
@@ -341,6 +367,9 @@ feeds:
   x: false                            # optional; missing social data never blocks anything
   reddit: false
   poll_interval_seconds: 60
+  max_item_age_seconds: 604800        # drop items older than 7 days at ingest: Google News
+                                      # RSS serves years-old evergreen quote pages, and they
+                                      # starved fresh items in the interpretation backlog
   sec_forms: [8-K, 10-K, 10-Q]
   news_urls: ["https://news.google.com/rss/search?q={ticker}%20stock&hl=en-US&gl=US&ceid=US:en"]
   earnings_urls: []                   # optional primary-source earnings RSS/Atom
@@ -354,6 +383,13 @@ reviews:
   schedule_et: ["08:00", "12:30", "15:30"]   # stored as ET + resolved UTC instant
   # The leaderboard's rank-based portfolio checks reuse this same schedule
   # (plan P7) — there is deliberately no second schedule to drift out of sync.
+  # The agent's proposal horizon is parsed into one of these buckets and becomes
+  # a one-shot re-check deadline on the thesis: exit/reduce, or hold and renew
+  # the thesis with a new horizon (never extended silently).
+  horizon_review:
+    hours: 4                    # "hours" / intraday / current cycle
+    days: 3                     # "days", or any horizon text that does not parse
+    weeks: 14                   # "weeks" / months
 
 # ---------------------------------------------------------------------------
 # Leaderboard strategy (IMPLEMENTATION_PLAN P1–P8). Every number the strategy
@@ -394,12 +430,15 @@ leaderboard:
     target_pct: 0.25                  # aim to keep a quarter in cash
     hard_floor_pct: 0.15              # invariant: never below this
 
-  # Composite weights per basket: conformity / news / momentum.
+  # Base score = weighted mean of conformity and momentum only (weights
+  # renormalize, so these normalize to 1). News is deliberately not a weighted
+  # component: it still gates momentum and can still block entries, but it does
+  # not move the rank.
   weights:
-    broad_etf: {conformity: 0.50, news: 0.20, momentum: 0.30}
-    low_vol:   {conformity: 0.30, news: 0.40, momentum: 0.30}
-    high_vol:  {conformity: 0.25, news: 0.45, momentum: 0.30}
-    leveraged: {conformity: 0.25, news: 0.45, momentum: 0.30}
+    broad_etf: {conformity: 0.625, momentum: 0.375}
+    low_vol:   {conformity: 0.500, momentum: 0.500}
+    high_vol:  {conformity: 0.455, momentum: 0.545}
+    leveraged: {conformity: 0.455, momentum: 0.545}
 
   # Per-basket conformity profiles. `prefer: low|high|band` is what makes the
   # SAME feature value good in one basket and bad in another (high ATR is a fit
@@ -511,7 +550,7 @@ leaderboard:
 notifications:
   liveness_alert_minutes: 60
   operator_timezone: Asia/Singapore
-  telegram_enabled: false             # token/chat id in secrets.yaml
+  telegram_enabled: true              # token/chat id in secrets.yaml
 
 measurement:
   min_decisions: 100
@@ -519,20 +558,22 @@ measurement:
   control_spy_arm: true
   digest_weekday: 5                   # Friday (ISO weekday: Mon=1 .. Sun=7)
   digest_dir: data/digests            # weekly digest repo files (relative to repo root)
-  fee_model: broker                   # paper fees as reported; zero fees stated as limitation
+  fee_model: configured               # gate 4 unverified: explicit zero-fee assumption, results gross
+  fee_per_trade: 0.0
 
 agents:                               # IDs/versions are public metadata; credentials stay in secrets.yaml
+  environment_id: env_00vsldwfsahoi7cwm9fm
   orchestrator: {model: default, prompt_version: v1}
-  news_macro_analyst: {agent_id: agent_00vsldx1cwqv4zbym35o, agent_version: 1, model: efficient, prompt_version: v1}
-  fundamental_analyst: {agent_id: agent_00vsldx9tjklcohzy3zp, agent_version: 1, model: efficient, prompt_version: v1}
-  technical_view: {enabled: false, agent_id: agent_00vsldy3ftypt232nu5i, agent_version: 1, model: efficient, prompt_version: v1}
-  portfolio_manager: {agent_id: agent_00vsldxgorfnkjk74txt, agent_version: 1, model: efficient, prompt_version: v1}
-  research_decision: {agent_id: agent_00vsldxoxx9moj8ofwnj, agent_version: 1, model: efficient, prompt_version: v1}
+  news_macro_analyst: {agent_id: agent_00vvwnkfy44xsvts9gal, agent_version: 1, model: efficient, prompt_version: v1}
+  fundamental_analyst: {agent_id: agent_00vvwnkr1npxczgy77lr, agent_version: 1, model: efficient, prompt_version: v1}
+  technical_view: {enabled: false, agent_id: agent_00vvwnkyltou8w1q8b74, agent_version: 1, model: efficient, prompt_version: v1}
+  portfolio_manager: {agent_id: agent_00vvwnl83xp1cikmghhv, agent_version: 1, model: efficient, prompt_version: v1}
+  research_decision: {agent_id: agent_00vvwnlez6m0woplhdvj, agent_version: 1, model: efficient, prompt_version: v1}
   # revise_min_severity: run the one revision only when the critic's severity
   # reaches this bar, it recommends revision, or it names contradictory evidence.
-  critic: {scope: exposure_changing, agent_id: agent_00vsldxwn4vlsuufza8t, agent_version: 1,
+  critic: {scope: exposure_changing, agent_id: agent_00vvwnln8bh8gdus8m3o, agent_version: 1,
            model: efficient, prompt_version: v1, revise_min_severity: 0.6}
-  interpretation: {agent_id: agent_00vsldwt8qpkw452s36i, agent_version: 1, model: efficient, prompt_version: v1}
+  interpretation: {agent_id: agent_00vvwnk0jpm9snri5qf4, agent_version: 1, model: efficient, prompt_version: v1}
 
 store:
   path: data/evidence.sqlite3
@@ -545,7 +586,9 @@ store:
 runtime:
   tick_seconds: 15
   max_cycles_per_tick: 8      # a tick stays bounded even if the queue refills
+  cycles_budget_seconds: 240  # wall-time cap for cycles per tick; keeps quote refreshes and bar closes flowing
   feed_scan_limit: 200        # newest feed items examined per poll for unprocessed ones
+  feed_interpret_seconds: 120 # per-tick LLM budget; a backlog drains over later ticks
 
 # The replay fill model is pessimistic relative to paper: a buy crosses the ask
 # plus slippage, a sell hits the bid minus slippage, and every order pays a fee.

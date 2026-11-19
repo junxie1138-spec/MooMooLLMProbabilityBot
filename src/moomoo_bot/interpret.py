@@ -5,8 +5,8 @@ repair, and (in S12) one critic revision never consume each other. Fan-out
 bounds are enforced here in application code, never by prompt: children
 interpret only, depth 1, fixed evidence budget + hard timeout each.
 
-shortcut: the default transport is unconfigured (abstain path) — live QCA
-HTTP wiring lands with S12/S17 integration; tests use a scripted transport.
+shortcut: the default transport is unconfigured (abstain path) — live QCA HTTP
+wiring is opt-in via runtime.build_live; tests use a scripted transport.
 The client never reads Secrets: credentials/account ids cannot enter context.
 """
 
@@ -94,10 +94,13 @@ class UnconfiguredTransport:
 
 class QcaClient:
     def __init__(self, transport: AgentTransport, ledger: BudgetLedger, *,
-                 retries: int = 2):
+                 retries: int = 2, keepalive: Callable[[], None] | None = None):
         self._transport = transport
         self.ledger = ledger
         self._retries = retries
+        # Agent waits run for minutes inside the synchronous tick; refreshing
+        # the portfolio snapshot between attempts keeps quote gaps bounded.
+        self.keepalive = keepalive
 
     def dispatch(self, role: str, task: str, context: dict[str, Any], *,
                  timeout: float) -> dict[str, Any]:
@@ -106,6 +109,8 @@ class QcaClient:
         for _ in range(self._retries + 1):
             if self.ledger.remaining() <= 0:
                 raise AgentError("token budget exhausted")
+            if self.keepalive is not None:
+                self.keepalive()
             try:
                 result, usage = self._transport.dispatch(role, task, context, timeout)
                 self.ledger.debit(usage)

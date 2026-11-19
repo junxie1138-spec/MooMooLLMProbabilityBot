@@ -55,8 +55,10 @@ sessions (see below).
 | Operator runbook (`docs/runbook.md`): start/stop, connector re-auth, resume after kill, digest location, soak procedure; gate-fallback audit; `scripts/audit_trace.py` read-only traceability audit | Done, tested |
 | Unattended paper soak through a full session | **Pending** — needs `config/secrets.yaml` + passed S1 gates; procedure in the runbook |
 
-Paper account reachability re-verified 2026-11-18 via the moomoo MCP connector:
-5830191 = the challenge account, $100,000 cash, no positions.
+Paper account reachability re-verified 2026-11-18 via the moomoo MCP connector
+on the current login: 5827152 = "US Margin Account [Paper Trading]" (test book),
+$1,000,000 cash, no positions; 5829978 = the challenge account. The runtime is
+pinned to 5827152 while testing; restore 5829978 before the contest.
 
 ## Setup
 
@@ -149,7 +151,7 @@ uv run python -m moomoo_bot.runtime               # supervised loop (runtime.tic
 uv run python scripts/leaderboard.py --summary    # read-only rank check
 ```
 
-The loop refuses to start without `broker.paper_acc_id` (5830191), holds a
+The loop refuses to start without `broker.paper_acc_id` (currently 5827152), holds a
 single-instance lock on the store, and reconciles the intent ledger before it
 may submit anything. One tick, in order: operator commands → portfolio refresh →
 feed poll → triggers → bar close (sweep, correlation, ranking, entry pipeline) →

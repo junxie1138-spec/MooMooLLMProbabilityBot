@@ -8,7 +8,7 @@ from moomoo_bot.broker.fake import FakeBroker
 import moomoo_bot.broker.fake as fake_mod
 from moomoo_bot.broker.rate_limit import RateLimiter
 from moomoo_bot.broker.session import BrokerSession
-from moomoo_bot.broker.types import AccountInfo, OrderRequest, Position
+from moomoo_bot.broker.types import AccountInfo, NotConnectedError, OrderRequest, Position
 from moomoo_bot.calendar import MarketCalendar
 from moomoo_bot.clock import ET
 from moomoo_bot.config import ConfigSnapshot
@@ -58,7 +58,8 @@ def env(monkeypatch):
     fake = FakeBroker(cash=10000.0)
     # wall-clock rate limits would stall tests that refresh many times per second
     session = BrokerSession(fake, rate_limiter=RateLimiter({"order": (10000, 1.0),
-                                                           "quote": (10000, 1.0)}))
+                                                           "quote": (10000, 1.0)}),
+                            backoff_seconds=[0], sleep=lambda s: None)
     session.connect()
     portfolio = PortfolioState(session, store, tickers=["NVDA", "AMD", "GOOGL", "MU", "TSLA"],
                                stale_seconds=60, now=clock)
@@ -298,13 +299,25 @@ def test_deepening_drawdown_after_resume_rekills(env):
     assert not again.approved and any("kill switch" in r for r in again.reasons)
 
 
-def test_stale_data_blocks_affected_order(env):
+def test_stale_snapshot_is_refreshed_at_decision_time(env):
     store, clock, fake, portfolio, validator, eid = env
     clock.advance(120)  # snapshot older than state_stale_seconds
     result = validator.validate(proposal(evidence=[eid]), "d1", clock())
+    assert result.approved, result.reasons  # agent calls outlived the window, not the gateway
+    assert portfolio.is_fresh()
+
+
+def test_unreachable_gateway_still_blocks_on_stale_snapshot(env):
+    store, clock, fake, portfolio, validator, eid = env
+    clock.advance(120)
+
+    def refuse():
+        raise NotConnectedError("gateway down")
+
+    fake.connect = refuse
+    fake.drop_connection()
+    result = validator.validate(proposal(evidence=[eid]), "d2", clock())
     assert not result.approved and any("stale" in r for r in result.reasons)
-    portfolio.refresh()
-    assert validator.validate(proposal(evidence=[eid]), "d2", clock()).approved
 
 
 def test_min_notional_prevents_dust(env):

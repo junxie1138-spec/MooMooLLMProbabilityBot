@@ -325,7 +325,7 @@ def test_the_notification_summarises_the_bar(monkeypatch):
     env = make_env(monkeypatch)
     write_row(env, "NVDA")
     env.pipeline.on_bar_close()
-    assert any("1 entries" in a and "0 deferred" in a for a in env.alerts)
+    assert any("1 new buy(s)" in a and "0 skipped" in a for a in env.alerts)
 
 
 def test_an_unconfirmed_leader_is_not_proposed(monkeypatch):
@@ -392,7 +392,7 @@ def test_no_portfolio_snapshot_proposes_nothing(monkeypatch):
     pipeline = EntryPipeline(env.store, env.config, env.baskets, cold, env.triggers,
                              env.calendar, now=env.clock, alert=env.alerts.append)
     assert pipeline.on_bar_close() == []
-    assert any("no portfolio snapshot" in a for a in env.alerts)
+    assert any("portfolio data is unavailable" in a for a in env.alerts)
 
 
 def test_entries_are_paced_per_bar_in_rank_order(monkeypatch):

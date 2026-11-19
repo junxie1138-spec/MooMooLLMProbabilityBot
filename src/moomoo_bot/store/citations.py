@@ -30,11 +30,26 @@ def validate_citations(
             continue
         if store.is_superseded(rid):
             violations.append(f"{rid}: superseded")
+        reason = _rejected_by_gate(store, rec)
+        if reason:
+            violations.append(f"{rid}: {reason}")
         if rec.recorded_at >= started:
             violations.append(f"{rid}: recorded at/after decision start")
         if not _ticker_matches(rec.payload, ticker, correlated_macro_tickers):
             violations.append(f"{rid}: references neither {ticker} nor correlated macro")
     return violations
+
+
+def _rejected_by_gate(store: EvidenceStore, rec) -> str | None:
+    """An item the Laya gate rejected cannot support a trade, even though the
+    record exists. Defense in depth: retrieval already hides these."""
+    if rec.type == "feed_item":
+        verdict = store.latest("extraction", subject=rec.id)
+        if verdict is not None and verdict.payload.get("admitted") is False:
+            return "rejected by the evidence gate"
+    elif rec.type == "extraction" and rec.payload.get("admitted") is False:
+        return "rejected by the evidence gate"
+    return None
 
 
 def _ticker_matches(payload: dict, ticker: str, correlated: set[str] | None) -> bool:

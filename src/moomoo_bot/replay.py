@@ -197,11 +197,16 @@ class _ReplayBaskets:
         return self._snapshot
 
 
-def _restrict_baskets(manager: BasketManager, tickers: Iterable[str]) -> _ReplayBaskets:
+def _restrict_baskets(manager: BasketManager, tickers: Iterable[str],
+                      pinned: Mapping[str, Iterable[str]] | None = None) -> _ReplayBaskets:
+    """`pinned` replaces file membership so a scenario keeps the classification
+    it was written against after discovery rotates the live baskets."""
     keep = set(tickers)
     values = manager.current().values
+    specs = (values.get("baskets") or {}) if pinned is None else {
+        name: {"label": name, "tickers": list(names)} for name, names in pinned.items()}
     baskets = {name: {**spec, "tickers": [t for t in (spec.get("tickers") or []) if t in keep]}
-               for name, spec in (values.get("baskets") or {}).items()}
+               for name, spec in specs.items()}
     restricted = {**values,
                   "baskets": {name: spec for name, spec in baskets.items() if spec["tickers"]},
                   "labels": {t: v for t, v in (values.get("labels") or {}).items() if t in keep},
@@ -227,7 +232,8 @@ class BarReplay:
                  fee_per_order: float | None = None,
                  instruments: dict[str, dict] | None = None,
                  start_at: datetime | None = None,
-                 broker_type: type[ReplayBroker] = ReplayBroker):
+                 broker_type: type[ReplayBroker] = ReplayBroker,
+                 baskets: Mapping[str, Iterable[str]] | None = None):
         base = config if config is not None else ConfigManager(DEFAULT_CONFIG_PATH).current()
         self.bars = {t: sorted(bs, key=lambda b: b.end) for t, bs in bars.items() if bs}
         if not self.bars:
@@ -259,8 +265,7 @@ class BarReplay:
         # the replay sleep in real time. The live runtime keeps its own limiter.
         self.session = BrokerSession(
             self.broker,
-            rate_limiter=RateLimiter({"order": (10_000, 30.0), "quote": (10_000, 30.0),
-                                      "kline": (10_000, 30.0)}),
+            rate_limiter=RateLimiter({"order": (10_000, 30.0), "quote": (10_000, 30.0)}),
             sleep=lambda _: None)
         self.store = EvidenceStore(":memory:")
         self.calendar = MarketCalendar()
@@ -271,7 +276,8 @@ class BarReplay:
             BudgetLedger(cfg, now=self.clock))
         self.runtime = Runtime(
             self.store, cfg, self.session, calendar=self.calendar,
-            baskets=_restrict_baskets(BasketManager(resolve_baskets_path(cfg)), self.tickers),
+            baskets=_restrict_baskets(BasketManager(resolve_baskets_path(cfg)),
+                                      self.tickers, baskets),
             client=self.client, connectors={}, now=self.clock)
         self.news = sorted(news, key=lambda n: n["at"])
         self._news_done = 0
@@ -333,7 +339,7 @@ class BarReplay:
             self.single_max.append(max((p.market_val / equity for p in snap.positions),
                                        default=0.0))
         day = to_et(boundary).date()
-        close_dt = self.calendar.session(day).close_dt()
+        close_dt = self.calendar.scheduled_session(day).close_dt()
         if close_dt is not None and boundary >= close_dt:
             self.equity_curve[day] = self.broker.get_account().equity
         return report

@@ -70,6 +70,19 @@ class ShingleIndex:
 _default_index = ShingleIndex()
 
 
+def _admission_verdicts(store: EvidenceStore,
+                        as_of: datetime | None = None) -> dict[str, bool]:
+    """Latest Laya verdict per source item. Only an explicit rejection hides an
+    item: records that were never gated (pre-existing data, direct appends)
+    stay visible."""
+    verdicts: dict[str, bool] = {}
+    for rec in store.query(type="extraction", as_of=as_of, limit=10000):
+        sid = rec.payload.get("source_item_id")
+        if sid is not None and "admitted" in rec.payload and sid not in verdicts:
+            verdicts[str(sid)] = bool(rec.payload["admitted"])
+    return verdicts
+
+
 def search_evidence(
     store: EvidenceStore,
     ticker: str | None = None,
@@ -87,9 +100,16 @@ def search_evidence(
                             "feature_snapshot", "risk_observation")):
         candidates.extend(store.query(type=rtype, since=since, until=until,
                                       as_of=as_of, limit=10000))
+    # A gate-rejected item must not reach agents at all: the soak critic killed
+    # both proposals over "unadmitted evidence" the research agent cited.
+    verdicts = _admission_verdicts(store, as_of=as_of)
     out: list[Record] = []
     for rec in candidates:
         p = rec.payload
+        if rec.type == "feed_item" and verdicts.get(rec.id) is False:
+            continue
+        if rec.type == "extraction" and p.get("admitted") is False:
+            continue
         if ticker is not None:
             tickers = p.get("tickers") or ([p["ticker"]] if p.get("ticker") else [])
             if ticker not in tickers:

@@ -1,8 +1,11 @@
 # Operator runbook — moomoo-bot paper runtime (S17)
 
-Paper only. Every order goes to the pinned competition account
-`broker.paper_acc_id: 5830191` ("Moomoo x Qoder AI Paper Trading Agent Challenge");
-the transport fails closed on any other account. There is no live-trading path.
+Paper only. Every order goes to the single account pinned in
+`broker.paper_acc_id` — currently `5827152` ("US Margin Account [Paper
+Trading]", the generic test book; switched 2026-11-18). The competition book on
+the current login is `5829978` ("Moomoo x Qoder AI Paper Trading Agent
+Challenge") — restore that pin before the contest. The transport fails closed on
+any other account. There is no live-trading path.
 
 ## Start
 
@@ -24,8 +27,8 @@ double-submit an order that was in flight during a crash.
 store exits with an error before connecting. The lock is released by the OS even
 on `kill -9` — there is no stale lock to clean up.
 
-Secrets (`config/secrets.yaml`): `qoder_cloud.api_key` + `workspace_id` for the
-moomoo MCP proxy and QCA agents; `telegram.bot_token` + `chat_id` for
+Secrets (`config/secrets.yaml`): `qoder_cloud.api_key` (Qoder personal access
+token) for the moomoo MCP proxy and QCA agents; `telegram.bot_token` + `chat_id` for
 notifications and commands; `alpaca.api_key_id` + `api_secret_key` for the
 Alpaca News feed (read-only market data; no Alpaca trading). Secrets never enter
 agent context, config snapshots, or logs.
@@ -92,7 +95,7 @@ reachability returns; outside-session exits queue as MOO.
 | 5 latency | `state_stale_seconds: 60` blocks entries on stale snapshots | `config.yaml` state block |
 | 6 extended hours | `allow_extended_hours: false`; outside-session exits queue MOO | `config.yaml:12`, `execution.submit_moo_exits` |
 | 7 cancel | Expiry + partial-fill policy use cancel; DAY TIF | `execution.poll_orders` |
-| 8 rate limits | Conservative configured limits until measured | `config.yaml:51` broker.rate_limits |
+| 8 rate limits | Measured live 2026-11-18: one shared market-data quota (30/30s) covers quotes, klines, order books and snapshots; `-11` ⇒ joint bucket halves + cooldown, bounded read retry, orders never retried | `config.yaml` broker.rate_limits, `rate_limit.py` |
 | 9 calendar | Local table authoritative; mismatch logged, conservative closed wins | `calendar.py:159–170` |
 
 Re-audit after the probe passes: a passed gate may relax its fallback (e.g.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from time import monotonic
 from typing import Callable
 
 from .clock import ET, UTC, to_et, to_utc_iso
@@ -19,6 +20,10 @@ log = logging.getLogger(__name__)
 REGULAR_OPEN = time(9, 30)
 REGULAR_CLOSE = time(16, 0)
 HALF_DAY_CLOSE = time(13, 0)
+
+# quote_market_state is quota-limited and every per-name bar gate asks for the
+# same date; one authoritative answer per minute is enough.
+BROKER_CACHE_SECONDS = 60.0
 
 # Verified NYSE/Nasdaq fallback table. Extend before trading a new year.
 # Sources: NYSE holiday calendars 2024–2027 (incl. special closures).
@@ -106,12 +111,16 @@ BrokerCalendarProvider = Callable[[date], SessionInfo | None]
 
 
 class MarketCalendar:
-    def __init__(self, broker_provider: BrokerCalendarProvider | None = None):
+    def __init__(self, broker_provider: BrokerCalendarProvider | None = None, *,
+                 clock: Callable[[], float] = monotonic):
         self._broker_provider = broker_provider
+        self._clock = clock
+        self._cache: dict[date, tuple[float, SessionInfo]] = {}
 
     def set_broker_provider(self, provider: BrokerCalendarProvider | None) -> None:
         """S4 wires the broker market-state endpoint in here."""
         self._broker_provider = provider
+        self._cache.clear()
 
     def local_session(self, d: date) -> SessionInfo:
         if d.year not in HOLIDAYS:
@@ -133,9 +142,29 @@ class MarketCalendar:
         )
 
     def session(self, d: date) -> SessionInfo:
+        """Current session reading: the broker's live state merged conservatively
+        with the local schedule. Use `scheduled_session` for open/close boundaries."""
         local = self.local_session(d)
         if self._broker_provider is None:
             return local
+        now = self._clock()
+        cached = self._cache.get(d)
+        if cached is not None and now - cached[0] < BROKER_CACHE_SECONDS:
+            return cached[1]
+        info = self._resolve(d, local)
+        self._cache[d] = (now, info)
+        return info
+
+    def scheduled_session(self, d: date) -> SessionInfo:
+        """Calendar schedule for d, ignoring the broker's CURRENT open/closed
+        state. Pre-market and after-hours the broker reports closed, which would
+        otherwise erase the day's open/close and skip the session entirely."""
+        local = self.local_session(d)
+        if local.source == "local-uncovered" and self._broker_provider is not None:
+            return self._resolve(d, local)
+        return local
+
+    def _resolve(self, d: date, local: SessionInfo) -> SessionInfo:
         try:
             broker = self._broker_provider(d)
         except Exception as exc:
@@ -172,7 +201,7 @@ class MarketCalendar:
     # -- trading-day helpers -------------------------------------------------
 
     def is_trading_day(self, d: date) -> bool:
-        return self.session(d).is_open
+        return self.scheduled_session(d).is_open
 
     def next_trading_day(self, d: date) -> date:
         """First trading day strictly after d."""
@@ -208,7 +237,7 @@ class MarketCalendar:
         rolls to a new trading day at 09:30 ET. Returns an aware ET datetime."""
         session_date = self.trading_session_date(now)
         prev = self.previous_trading_day(session_date)
-        close = self.session(prev).close_dt()
+        close = self.scheduled_session(prev).close_dt()
         assert close is not None
         return close
 
@@ -223,21 +252,21 @@ class MarketCalendar:
 
     def next_session_open(self, now: datetime) -> datetime:
         et = to_et(now)
-        info = self.session(et.date())
+        info = self.scheduled_session(et.date())
         open_dt = info.open_dt()
         if open_dt is not None and et < open_dt:
             return open_dt
-        return self.session(self.next_trading_day(et.date())).open_dt()  # type: ignore[return-value]
+        return self.scheduled_session(self.next_trading_day(et.date())).open_dt()  # type: ignore[return-value]
 
     def previous_session_close(self, now: datetime) -> datetime:
         """Most recent regular-session close strictly before `now`."""
         et = to_et(now)
-        info = self.session(et.date())
+        info = self.scheduled_session(et.date())
         close_dt = info.close_dt()
         if close_dt is not None and et >= close_dt:
             return close_dt
         prev = self.previous_trading_day(et.date())
-        return self.session(prev).close_dt()  # type: ignore[return-value]
+        return self.scheduled_session(prev).close_dt()  # type: ignore[return-value]
 
 
 def resolve_et_schedule(hhmm: str, d: date) -> dict[str, str]:

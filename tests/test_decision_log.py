@@ -157,6 +157,17 @@ def test_citation_rejections(store):
     assert len(v) == 1
 
 
+def test_citation_rejected_by_gate(store):
+    t0 = now_utc()
+    start = t0 + timedelta(minutes=10)
+    rid = store.append("feed_item", {"ticker": "NVDA", "title": "NVDA in passing"},
+                       producer="p", recorded_at=t0)
+    store.append("extraction", {"source_item_id": rid, "admitted": False, "reason": "no"},
+                 producer="laya", subject=rid, recorded_at=t0)
+    v = validate_citations(store, [rid], "NVDA", start)
+    assert any("rejected by the evidence gate" in x for x in v)
+
+
 def test_citation_recorded_at_equal_start_rejected(store):
     start = now_utc()
     rid = store.append("feed_item", {"ticker": "NVDA", "title": "simultaneous"},

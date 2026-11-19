@@ -112,7 +112,7 @@ def common_adjustment_epoch(bars: Iterable[Bar]) -> int | None:
 
 def in_regular_session(bar: Bar, calendar: MarketCalendar) -> bool:
     et_end = to_et(bar.end)
-    info = calendar.session(et_end.date())
+    info = calendar.scheduled_session(et_end.date())
     open_dt, close_dt = info.open_dt(), info.close_dt()
     if open_dt is None or close_dt is None:
         return False
@@ -159,6 +159,10 @@ class BarRecorder:
         self._config = config
         self._calendar = calendar
         self._now = now
+        # Failed names lead the next round: an alphabetical sweep always spends
+        # the exhausted quota on the same tail, so the tail never recovers.
+        self._sweep_failed: list[str] = []
+        self._backfill_failed: list[str] = []
 
     # -- config surface ---------------------------------------------------------
 
@@ -209,17 +213,22 @@ class BarRecorder:
     def sweep(self, tickers: Iterable[str], *,
               now: datetime | None = None) -> dict[str, list[Bar]]:
         """One per-bar-close fetch across the universe. A ticker whose kline
-        call fails is isolated: the rest of the sweep still lands."""
+        call fails is isolated and retried FIRST next round, so a quota-starved
+        tail cannot stay starved."""
         now = now or self._now()
         num = int(self._config.get("leaderboard.bars.cur_bars", 30))
+        wanted = list(dict.fromkeys(tickers))
+        lead = [t for t in self._sweep_failed if t in set(wanted)]
         out: dict[str, list[Bar]] = {}
-        for ticker in tickers:
+        self._sweep_failed = []
+        for ticker in lead + [t for t in wanted if t not in set(lead)]:
             try:
                 bars = self._session.get_cur_bars(
                     ticker, num, autype=self.autype, extended_time=self.extended_time)
             except BrokerError as exc:
                 log.warning("kline sweep failed for %s: %s", ticker, exc)
                 out[ticker] = []
+                self._sweep_failed.append(ticker)
                 continue
             out[ticker] = self.record(ticker, bars, now=now)
         return out
@@ -238,8 +247,32 @@ class BarRecorder:
             except BrokerError as exc:
                 log.warning("kline backfill failed for %s: %s", ticker, exc)
                 counts[ticker] = 0
+                if ticker not in self._backfill_failed:
+                    self._backfill_failed.append(ticker)
                 continue
             counts[ticker] = len(self.record(ticker, bars, now=now))
+            if ticker in self._backfill_failed:
+                self._backfill_failed.remove(ticker)
+        return counts
+
+    def retry_backfill(self, *, end: date | None = None,
+                       now: datetime | None = None) -> dict[str, int]:
+        """Retry history fetches that failed at startup; names with no history
+        can never become eligible, so recovery must not wait for a restart."""
+        now = now or self._now()
+        end = end or to_et(now).date()
+        num = int(self._config.get("leaderboard.bars.history_bars", 370))
+        counts: dict[str, int] = {}
+        for ticker in list(self._backfill_failed):
+            try:
+                bars = self._session.get_history_bars(
+                    ticker, end=end, num=num, autype=self.autype,
+                    extended_time=self.extended_time)
+            except BrokerError as exc:
+                log.warning("kline backfill retry failed for %s: %s", ticker, exc)
+                continue
+            counts[ticker] = len(self.record(ticker, bars, now=now))
+            self._backfill_failed.remove(ticker)
         return counts
 
     # -- read path --------------------------------------------------------------

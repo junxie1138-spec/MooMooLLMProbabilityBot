@@ -46,6 +46,8 @@ RECORD_TYPES = (
     "calibration_fit",
     "trade",
     "trade_transition",
+    # additive (discovery): one whole-market screen per trading day
+    "discovery_snapshot",
 )
 
 # -- decision state machine (§8.2, persisted names) ---------------------------
@@ -674,6 +676,8 @@ class Thesis:
     status: str = "active"
     invalidated_by: str | None = None   # condition that fired
     invalidation_evidence_ids: list[str] = field(default_factory=list)
+    horizon: str = ""                   # the agent's stated holding horizon
+    review_by: str | None = None        # UTC ISO: when the horizon review is due
 
     def validate(self) -> None:
         _require(bool(self.ticker), "ticker required")

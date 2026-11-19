@@ -5,7 +5,7 @@ The stub feature source below is deliberately monotonic in one knob so the
 expected composite is hand-computable against the SHIPPED config numbers:
 
     high_vol conformity(s) = 75s + 25     momentum(s) = 50s + 46
-    composite(s) = .25*conf + .45*news + .30*mom = 33.75s + 42.55  (news = 50)
+    composite(s) = .455*conf + .545*mom = 61.375s + 36.445  (news is not weighted)
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ ETFS = {"SPY", "QQQ", "TQQQ"}
 
 
 def composite_of(s: float) -> float:
-    return 33.75 * s + 42.55
+    return 61.375 * s + 36.445
 
 
 class StubFeatures:
@@ -180,8 +180,8 @@ def test_composite_renormalizes_over_the_components_that_scored():
     raw, used, missing = composite({"conformity": 80.0, "news": None, "momentum": 40.0},
                                    "high_vol", real_config())
     assert missing == ["news"]
-    assert used == {"conformity": 0.25, "momentum": 0.30}
-    assert raw == pytest.approx((80 * 0.25 + 40 * 0.30) / 0.55)
+    assert used == {"conformity": 0.455, "momentum": 0.545}
+    assert raw == pytest.approx((80 * 0.455 + 40 * 0.545) / 1.0)
 
 
 def test_composite_is_none_when_nothing_scored():
@@ -195,7 +195,7 @@ def test_zero_weight_component_is_dropped_not_averaged_in():
     raw, used, missing = composite({"conformity": 80.0, "news": 100.0, "momentum": 40.0},
                                    "high_vol", cfg)
     assert missing == [] and "news" not in used
-    assert raw == pytest.approx((80 * 0.25 + 40 * 0.30) / 0.55)
+    assert raw == pytest.approx((80 * 0.455 + 40 * 0.545) / 1.0)
 
 
 def test_smooth_median_and_ema():
@@ -379,7 +379,7 @@ def test_three_bar_median_smoothing(tmp_path):
         rows = by_ticker(refresh(env))
     nvda = rows["NVDA"]
     assert nvda.raw_score == pytest.approx(composite_of(0.6))
-    assert nvda.score == pytest.approx(62.8)  # median(72.925, 49.3, 62.8)
+    assert nvda.score == pytest.approx(composite_of(0.6))  # median(91.6825, 48.72, 73.27)
     assert "smoothing_window" not in nvda.degraded
 
 
@@ -391,7 +391,7 @@ def test_ema_smoothing_is_config_selectable(tmp_path):
         env.features.strengths["NVDA"] = strength
         rows = by_ticker(refresh(env))
     nvda = rows["NVDA"]
-    assert nvda.score == pytest.approx(61.95625)
+    assert nvda.score == pytest.approx(71.735625)
     assert nvda.raw_score == pytest.approx(composite_of(0.6))
 
 
