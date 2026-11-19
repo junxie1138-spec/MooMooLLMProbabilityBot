@@ -566,18 +566,19 @@ measurement:
   fee_per_trade: 0.0
 
 agents:                               # IDs/versions are public metadata; credentials stay in secrets.yaml
-  environment_id: env_00vsldwfsahoi7cwm9fm
-  orchestrator: {model: default, prompt_version: v1}
-  news_macro_analyst: {agent_id: agent_00vvwnkfy44xsvts9gal, agent_version: 1, model: efficient, prompt_version: v1}
-  fundamental_analyst: {agent_id: agent_00vvwnkr1npxczgy77lr, agent_version: 1, model: efficient, prompt_version: v1}
-  technical_view: {enabled: false, agent_id: agent_00vvwnkyltou8w1q8b74, agent_version: 1, model: efficient, prompt_version: v1}
-  portfolio_manager: {agent_id: agent_00vvwnl83xp1cikmghhv, agent_version: 1, model: efficient, prompt_version: v1}
-  research_decision: {agent_id: agent_00vvwnlez6m0woplhdvj, agent_version: 1, model: efficient, prompt_version: v1}
+  environment_id: env_00vz3436q47b5l29ynv5
+  orchestrator: {model: efficient, prompt_version: v1}
+  interpretation: {agent_id: agent_00vz42wqv670g486ug6g, agent_version: 1, model: efficient, prompt_version: v1}
+  news_macro_analyst: {agent_id: agent_00vz42x05srnktojfdlc, agent_version: 1, model: efficient, prompt_version: v1}
+  fundamental_analyst: {agent_id: agent_00vz42x4lm6m8aj26cxc, agent_version: 1, model: efficient, prompt_version: v1}
+  technical_view: {enabled: false, agent_id: agent_00vz42x9dx05ctxej474, agent_version: 1, model: efficient, prompt_version: v1}
+  portfolio_manager: {agent_id: agent_00vz42xdh93pcx21lpb1, agent_version: 1, model: efficient, prompt_version: v1}
+  research_decision: {agent_id: agent_00vz42xhzk5j5102kg6q, agent_version: 1, model: efficient, prompt_version: v1}
+  probability_forecaster: {agent_id: agent_00vz42xrhoidcven7h8h, agent_version: 1, model: efficient, prompt_version: v1}
   # revise_min_severity: run the one revision only when the critic's severity
   # reaches this bar, it recommends revision, or it names contradictory evidence.
-  critic: {scope: exposure_changing, agent_id: agent_00vvwnln8bh8gdus8m3o, agent_version: 1,
+  critic: {scope: exposure_changing, agent_id: agent_00vz42xn4ctfkaesoxgy, agent_version: 1,
            model: efficient, prompt_version: v1, revise_min_severity: 0.6}
-  interpretation: {agent_id: agent_00vvwnk0jpm9snri5qf4, agent_version: 1, model: efficient, prompt_version: v1}
 
 store:
   path: data/evidence.sqlite3
