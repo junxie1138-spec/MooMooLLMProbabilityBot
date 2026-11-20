@@ -231,17 +231,13 @@ class ProposalValidator:
         return peak
 
     def _kill_active(self) -> bool:
-        kills = [r for r in self._store.query(type="risk_observation", subject="portfolio",
-                                              limit=10000)
-                 if r.payload.get("provenance") == KILL_PROVENANCE]
-        if not kills:
-            return False
-        resolutions = [r for r in self._store.query(type="risk_resolution", subject="portfolio",
-                                                    limit=10000)
-                       if r.payload.get("provenance") == KILL_PROVENANCE]
-        last_kill = max(r.recorded_at for r in kills)
-        last_resume = max((r.recorded_at for r in resolutions), default=None)
-        return last_resume is None or last_kill > last_resume
+        # store order breaks recorded_at ties by insertion; a kill and a resume
+        # in the same clock tick must still resolve to whichever came last
+        for rec in self._store.query(subject="portfolio", limit=10000):
+            if (rec.type in ("risk_observation", "risk_resolution")
+                    and rec.payload.get("provenance") == KILL_PROVENANCE):
+                return rec.type == "risk_observation"
+        return False
 
     def _reconstruct_resumed_breach(self) -> None:
         # a resolved kill whose drawdown never recovered must not re-fire on

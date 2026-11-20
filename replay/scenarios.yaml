@@ -355,7 +355,7 @@ scenarios:
 
   - <<: *probability_runtime
     id: probability_half_day
-    description: a half-day uses the 13:00 close and blocks the final horizon window
+    description: a half-day uses the 13:00 close and skips forecasts whose horizon cannot finish
     start_at: "2026-11-27T10:00:00-05:00"
     bars:
       days: ["2026-11-25", "2026-11-27"]
@@ -364,9 +364,10 @@ scenarios:
     news:
       - {at: "2026-11-27T09:45:00-05:00", tickers: [NVDA], sentiment: bullish}
     expect:
-      probability.forecasts>=: 8
-      probability.gate_failures.session_window>=: 4
-      probability.unlabelable_reasons.cross_close>=: 1
+      probability.forecasts>=: 7
+      probability.forecast_skips.outcome window does not fit before the close>=: 1
+      probability.pending_labels: 0
+      probability.overdue_labels: 0
       audits: {all_brackets_closed: true, labels_complete: true}
 
   - <<: *probability_runtime

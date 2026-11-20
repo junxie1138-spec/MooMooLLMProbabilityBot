@@ -122,17 +122,28 @@ def _instrument_type(row: dict) -> str:
     return "unknown"
 
 
+# The only account the live bot may trade, enforced in code so a config edit to
+# any other account id on the login (contest book, other markets) cannot
+# connect. Generic paper books share one title, so the lock is by id.
+ALLOWED_ACCOUNT_ID = "5828025"  # "US Margin Account [Paper Trading]"
+
+
 class MoomooMCPClient:
     def __init__(self, mcp: MCPClient, *, acc_id: int | str | None = None,
-                 market_id: int = 100):
+                 market_id: int = 100, allowed_acc_id: str | None = None):
         self._mcp = mcp
         self.acc_id = str(acc_id) if acc_id not in (None, "", 0, "0") else None
         self.market_id = int(market_id)
+        self.allowed_acc_id = allowed_acc_id
         self._market: int | None = None
 
     def _acc(self) -> str:
         if self.acc_id is None:
             raise BrokerError("broker.paper_acc_id is unset — refusing to trade an unpinned account")
+        if self.allowed_acc_id is not None and self.acc_id != self.allowed_acc_id:
+            raise BrokerError(
+                f"paper_acc_id {self.acc_id} is not the allowed account "
+                f"{self.allowed_acc_id} — refusing to trade")
         return self.acc_id
 
     def _call(self, tool: str, args: dict | None = None) -> dict:
@@ -626,4 +637,5 @@ def build_transport(config, secrets) -> MoomooMCPClient:
         MCPClient(url, token),
         acc_id=config.get("broker.paper_acc_id"),
         market_id=config.get("broker.market_id", 100),
+        allowed_acc_id=ALLOWED_ACCOUNT_ID,
     )

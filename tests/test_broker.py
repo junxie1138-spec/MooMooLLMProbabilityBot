@@ -391,6 +391,38 @@ def test_connect_refuses_market_mismatch():
         client.connect()
 
 
+def test_allowed_account_lock_accepts_the_allowed_book():
+    client = MoomooMCPClient(StubMCP({"sim_trade_account_list": _accounts()}),
+                             acc_id=PIN, allowed_acc_id=PIN)
+    client.connect()
+    assert client.is_connected()
+
+
+def test_allowed_account_lock_refuses_any_other_book_before_any_call():
+    mcp = StubMCP({"sim_trade_account_list": _accounts(),
+                   "sim_trade_input_order": {"ret_code": 0, "data": {"order_id": "O1"}}})
+    client = MoomooMCPClient(mcp, acc_id=OTHER_BOOK, allowed_acc_id=PIN)
+    with pytest.raises(BrokerError, match="not the allowed account"):
+        client.connect()
+    assert not client.is_connected()
+    with pytest.raises(BrokerError, match="not the allowed account"):
+        client.submit_order(OrderRequest("NVDA", "buy", 1, "market", "cid"))
+    assert mcp.calls == []
+
+
+def test_build_transport_always_locks_to_the_allowed_account():
+    from moomoo_bot.broker import build_transport
+    from moomoo_bot.broker.moomoo_mcp import ALLOWED_ACCOUNT_ID
+    config = {"broker.mcp_url": "https://example.invalid/mcp",
+              "broker.paper_acc_id": "5830191", "broker.market_id": 100,
+              "broker.allowed_acc_id": "5830191"}
+    client = build_transport(config, {"qoder_cloud.api_key": "token"})
+    assert ALLOWED_ACCOUNT_ID == "5828025"
+    assert client.allowed_acc_id == ALLOWED_ACCOUNT_ID
+    with pytest.raises(BrokerError, match="not the allowed account"):
+        client.connect()
+
+
 def test_unpinned_client_sends_nothing():
     mcp = StubMCP({})
     client = MoomooMCPClient(mcp)

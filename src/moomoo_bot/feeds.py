@@ -24,6 +24,23 @@ from .store.store import EvidenceStore
 log = logging.getLogger(__name__)
 
 HttpGet = Callable[..., bytes]
+TickerSource = list[str] | Callable[[], list[str]]
+
+
+def _current_tickers(source: TickerSource) -> list[str]:
+    """Connectors resolve their universe per poll so names added by discovery
+    are covered without a restart."""
+    return list(source() if callable(source) else source)
+
+
+def _batch(tickers: list[str], cursor: int, size: int | None) -> tuple[list[str], int]:
+    """Cap per-poll ticker requests and rotate the window: per-ticker news
+    queries cost seconds each, and a full sweep in one tick would stall exits."""
+    if not size or len(tickers) <= size:
+        return tickers, cursor
+    start = cursor % len(tickers)
+    picked = [tickers[(start + i) % len(tickers)] for i in range(size)]
+    return picked, (start + size) % len(tickers)
 
 
 def default_http_get(url: str, headers: dict[str, str] | None = None) -> bytes:
@@ -105,15 +122,18 @@ class RssConnector:
     """Configurable RSS/Atom source; URL templates may contain {ticker}."""
 
     def __init__(self, source: str, urls: list[str], event_type: str,
-                 is_official: bool, tickers: list[str], *,
+                 is_official: bool, tickers: TickerSource, *,
                  per_ticker: bool = False, http_get: HttpGet = default_http_get,
-                 entity_aliases: dict[str, list[str]] | None = None):
+                 entity_aliases: dict[str, list[str]] | None = None,
+                 batch_size: int | None = None):
         self.name = source
         self._urls = urls
         self._event_type = event_type
         self._is_official = is_official
         self._tickers = tickers
         self._per_ticker = per_ticker
+        self._batch_size = batch_size
+        self._cursor = 0
         self._http = http_get
         # same alias rule as Laya (kept local: feeds must not depend on laya):
         # \s+ between words; short all-caps aliases are tickers, case-sensitive
@@ -127,22 +147,40 @@ class RssConnector:
 
     def fetch(self) -> list[FeedItem]:
         now = now_utc()
+        tickers = _current_tickers(self._tickers)
+        if self._per_ticker:
+            tickers, self._cursor = _batch(tickers, self._cursor, self._batch_size)
         out = []
+        targets_total = failed = 0
+        first_error: Exception | None = None
         for url_template in self._urls:
-            targets = ([(url_template.format(ticker=t), [t]) for t in self._tickers]
-                       if self._per_ticker else [(url_template, self._tickers)])
-            for url, tickers in targets:
-                for entry in parse_feed(self._http(url), now):
+            targets = ([(url_template.format(ticker=t), [t]) for t in tickers]
+                       if self._per_ticker else [(url_template, tickers)])
+            for url, targets_tickers in targets:
+                targets_total += 1
+                try:
+                    entries = parse_feed(self._http(url), now)
+                except Exception as exc:
+                    # one throttled ticker query must not drop the whole poll
+                    failed += 1
+                    first_error = first_error or exc
+                    log.warning("feed %s target failed: %s", self.name, exc)
+                    continue
+                for entry in entries:
                     if not self._per_ticker and self._event_type != "macro":
                         haystack = f"{entry['title']} {entry['text']}"
-                        tickers = [t for t, res in self._alias_res.items()
+                        matched = [t for t, res in self._alias_res.items()
                                    if any(r.search(haystack) for r in res)]
+                    else:
+                        matched = targets_tickers
                     out.append(FeedItem(
-                        source=self.name, tickers=tickers, title=entry["title"],
+                        source=self.name, tickers=matched, title=entry["title"],
                         raw=entry["text"] or entry["title"], event_type=self._event_type,
                         is_official=self._is_official, effective_at=entry["published"],
                         url=entry["link"],
                     ))
+        if targets_total and failed == targets_total:
+            raise first_error
         return out
 
 
@@ -153,19 +191,23 @@ class SecFilingsConnector:
     demand by the interpretation stage (S8); upgrade if S8 needs it in-store.
     """
 
-    def __init__(self, tickers: list[str], forms: list[str], *,
-                 http_get: HttpGet = default_http_get):
+    def __init__(self, tickers: TickerSource, forms: list[str], *,
+                 http_get: HttpGet = default_http_get, batch_size: int | None = None):
         self.name = "sec_filing"
         self._tickers = tickers
         self._forms = ",".join(forms)
         self._http = http_get
+        self._batch_size = batch_size
+        self._cursor = 0
 
     def fetch(self) -> list[FeedItem]:
         now = now_utc()
         startdt = (now.date() - timedelta(days=7)).isoformat()
         enddt = now.date().isoformat()
+        tickers, self._cursor = _batch(_current_tickers(self._tickers),
+                                       self._cursor, self._batch_size)
         out = []
-        for ticker in self._tickers:
+        for ticker in tickers:
             # shortcut: page 1 per ticker per week suffices for the paper
             # universe; add pagination if filing volume grows.
             url = (f"https://efts.sec.gov/LATEST/search-index?q=%22{ticker}%22"
@@ -200,7 +242,7 @@ class AlpacaNewsConnector:
     """Alpaca News API (Benzinga newswire) for the whole universe in one call;
     API keys travel only in request headers, never in items or the store."""
 
-    def __init__(self, tickers: list[str], api_key_id: str, api_secret_key: str, *,
+    def __init__(self, tickers: TickerSource, api_key_id: str, api_secret_key: str, *,
                  http_get: HttpGet = default_http_get):
         self.name = "alpaca_news"
         self._tickers = tickers
@@ -210,19 +252,20 @@ class AlpacaNewsConnector:
 
     def fetch(self) -> list[FeedItem]:
         now = now_utc()
+        tickers = _current_tickers(self._tickers)
         # shortcut: newest 50 articles per 60s poll suffice for this universe;
         # add next_page_token paging if a poll can miss articles.
         url = (f"https://data.alpaca.markets/v1beta1/news"
-               f"?symbols={','.join(self._tickers)}&limit=50&sort=desc")
+               f"?symbols={','.join(tickers)}&limit=50&sort=desc")
         data = json.loads(self._http(url, headers=self._headers))
         if "news" not in data:
             raise ValueError(f"unexpected Alpaca response shape: {str(data)[:200]}")
         out = []
         for article in data["news"]:
             # attribute only universe symbols; an unattributed item still lands
-            tickers = [s for s in article.get("symbols") or [] if s in self._tickers]
+            article_tickers = [s for s in article.get("symbols") or [] if s in tickers]
             out.append(FeedItem(
-                source=self.name, tickers=tickers,
+                source=self.name, tickers=article_tickers,
                 title=article.get("headline", ""),
                 raw=article.get("summary") or article.get("headline", ""),
                 event_type="news", is_official=False,
@@ -233,14 +276,19 @@ class AlpacaNewsConnector:
 
 
 class RedditConnector:
-    def __init__(self, tickers: list[str], *, http_get: HttpGet = default_http_get):
+    def __init__(self, tickers: TickerSource, *, http_get: HttpGet = default_http_get,
+                 batch_size: int | None = None):
         self.name = "reddit"
         self._tickers = tickers
         self._http = http_get
+        self._batch_size = batch_size
+        self._cursor = 0
 
     def fetch(self) -> list[FeedItem]:
         out = []
-        for ticker in self._tickers:
+        tickers, self._cursor = _batch(_current_tickers(self._tickers),
+                                       self._cursor, self._batch_size)
+        for ticker in tickers:
             url = f"https://www.reddit.com/search.json?q={ticker}&sort=new&limit=25"
             data = json.loads(self._http(url))
             if "data" not in data:
@@ -263,18 +311,22 @@ class RedditConnector:
 class XConnector:
     """Optional; without a bearer token in secrets it stays inactive."""
 
-    def __init__(self, tickers: list[str], bearer_token: str | None, *,
-                 http_get: HttpGet = default_http_get):
+    def __init__(self, tickers: TickerSource, bearer_token: str | None, *,
+                 http_get: HttpGet = default_http_get, batch_size: int | None = None):
         self.name = "x"
         self._tickers = tickers
         self._token = bearer_token
         self._http = http_get
+        self._batch_size = batch_size
+        self._cursor = 0
 
     def fetch(self) -> list[FeedItem]:
         if not self._token:
             return []
         out = []
-        for ticker in self._tickers:
+        tickers, self._cursor = _batch(_current_tickers(self._tickers),
+                                       self._cursor, self._batch_size)
+        for ticker in tickers:
             url = f"https://api.twitter.com/2/tweets/search/recent?query={ticker}&max_results=25"
             data = json.loads(self._http(url, headers={"Authorization": f"Bearer {self._token}"}))
             if "data" not in data and "meta" not in data:
@@ -290,26 +342,35 @@ class XConnector:
 
 
 def build_connectors(config: ConfigSnapshot, secrets: Secrets, *,
+                     tickers: TickerSource | None = None,
                      http_get: HttpGet = default_http_get) -> dict[str, object]:
-    tickers = config.get("universe.tickers", [])
+    """`tickers` is the live tradeable universe (baskets + held); the static
+    research list stays the macro attribution set so one Fed item is not
+    copied onto every discovered name."""
+    research = config.get("universe.tickers", [])
+    tradeable = tickers if tickers is not None else research
     feeds = config.get("feeds", {})
+    # one request per ticker costs ~1-3s; cap each poll and rotate so the
+    # whole tradeable universe is covered without stalling the 60s tick
+    batch = int(feeds.get("max_ticker_requests_per_poll", 0) or 0) or None
     connectors: dict[str, object] = {}
     if feeds.get("sec_filings", False):
         connectors["sec_filing"] = SecFilingsConnector(
-            tickers, feeds.get("sec_forms", ["8-K", "10-K", "10-Q"]), http_get=http_get)
+            tradeable, feeds.get("sec_forms", ["8-K", "10-K", "10-Q"]),
+            http_get=http_get, batch_size=batch)
     if feeds.get("earnings", False):
         connectors["earnings_release"] = RssConnector(
             "earnings_release", feeds.get("earnings_urls", []), "earnings", True,
-            tickers, http_get=http_get,
+            tradeable, http_get=http_get,
             entity_aliases=config.get("laya.entities", {}))
     if feeds.get("news", False):
         connectors["news"] = RssConnector(
-            "news", feeds.get("news_urls", []), "news", False, tickers,
-            per_ticker=True, http_get=http_get)
+            "news", feeds.get("news_urls", []), "news", False, tradeable,
+            per_ticker=True, http_get=http_get, batch_size=batch)
     if feeds.get("macro", False):
         connectors["macro_official"] = RssConnector(
             "macro_official", feeds.get("macro_urls", []), "macro", True,
-            tickers, http_get=http_get)
+            research, http_get=http_get)
     if feeds.get("alpaca_news", False):
         key_id = secrets.get("alpaca.api_key_id")
         secret = secrets.get("alpaca.api_secret_key")
@@ -318,15 +379,15 @@ def build_connectors(config: ConfigSnapshot, secrets: Secrets, *,
                         "Alpaca connector skipped")
         else:
             connectors["alpaca_news"] = AlpacaNewsConnector(
-                tickers, key_id, secret, http_get=http_get)
+                tradeable, key_id, secret, http_get=http_get)
     if feeds.get("reddit", False):
-        connectors["reddit"] = RedditConnector(tickers, http_get=http_get)
+        connectors["reddit"] = RedditConnector(tradeable, http_get=http_get, batch_size=batch)
     if feeds.get("x", False):
         token = secrets.get("x.bearer_token")
         if not token:
             log.warning("feeds.x enabled but secrets has no x.bearer_token — X connector skipped")
         else:
-            connectors["x"] = XConnector(tickers, token, http_get=http_get)
+            connectors["x"] = XConnector(tradeable, token, http_get=http_get, batch_size=batch)
     return connectors
 
 

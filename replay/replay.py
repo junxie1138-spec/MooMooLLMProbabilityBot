@@ -74,11 +74,10 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 REPORT_DIR = Path(__file__).resolve().parent / "reports"
 SCENARIOS_PATH = Path(__file__).resolve().parent / "scenarios.yaml"
 
-# The only book this harness may touch. It follows the current OAuth login's
-# US paper test book (verified read-only 2026-11-18, flat). To move back to the
-# other login's test book, set this to "5828025" and rerun the harness tests;
-# both are US margin paper accounts (type 1, market 100).
-HARNESS_ACCOUNT = "5827152"
+# The only book this harness may touch: the current login's generic US paper
+# test book "US Margin Account [Paper Trading]" (type 1, market 100), verified
+# via sim_trade_account_list 2026-11-19. The other login's test book is 5827152.
+HARNESS_ACCOUNT = "5828025"
 HARNESS_MARKET = 100
 COMPETITION_ACCOUNTS = frozenset({"5830191", "5829978"})
 

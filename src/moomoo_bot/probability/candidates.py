@@ -7,6 +7,10 @@ position size here.
 `allocation_mode: overlay` gives every basket with candidates one forecast slot
 before spending the rest on candidate score, so one full basket cannot consume
 every slot.
+
+Both modes also return the ordered candidates beyond the configured slots; the
+runner backfills with them when a chosen name is skipped before a forecast
+(e.g. no recent evidence), so an unforecastable name cannot waste a slot.
 """
 
 from __future__ import annotations
@@ -83,11 +87,12 @@ def _overlay_score(row: Any, members: list[Any], *, top_n: int, cap_bps: float,
             + weights["liquidity"] * liquidity + weights["readiness"] * ready)
 
 
-def _select_overlay(rows: list[Any], config: Any, *,
-                    readiness: Mapping[str, Mapping[str, Any]]) -> list[Any]:
+def _overlay_order(rows: list[Any], config: Any, *,
+                   readiness: Mapping[str, Mapping[str, Any]]
+                   ) -> tuple[list[Any], list[Any]]:
     limit = max(0, int(config.get("probability.candidates.max_forecasts_per_bar", 5)))
     if not rows or limit == 0:
-        return []
+        return [], []
     top_n = max(1, int(config.get("probability.candidates.top_n",
                                   config.get("leaderboard.entry.top_n", 5))))
     cap_bps = max(1e-9, float(config.get(
@@ -107,6 +112,7 @@ def _select_overlay(rows: list[Any], config: Any, *,
     baskets = sorted(by_basket, key=lambda name: (priority.get(name, len(priority)), name))
     basket_cap = max(1, math.ceil(limit / len(baskets)))
     chosen: list[Any] = []
+    chosen_ids: set[int] = set()
     counts: dict[str, int] = {}
 
     def best(members: list[Any]) -> list[Any]:
@@ -116,9 +122,11 @@ def _select_overlay(rows: list[Any], config: Any, *,
             getattr(r, "ticker", "")))
 
     def take(row: Any) -> bool:
-        if len(chosen) >= limit or _correlated(row, chosen):
+        if (len(chosen) >= limit or id(row) in chosen_ids
+                or _correlated(row, chosen)):
             return False
         chosen.append(row)
+        chosen_ids.add(id(row))
         counts[row.basket] = counts.get(row.basket, 0) + 1
         return True
 
@@ -132,25 +140,26 @@ def _select_overlay(rows: list[Any], config: Any, *,
         if counts.get(row.basket, 0) >= basket_cap:
             continue
         take(row)
-    return chosen
+    # Unchosen rows stay ordered for backfill: a chosen name skipped before a
+    # forecast (no evidence/geometry) hands its slot to the next eligible one.
+    remaining = [row for row in best(rows)
+                 if id(row) not in chosen_ids and not _correlated(row, chosen)]
+    return chosen, remaining
 
 
-def select_candidates(rows: Iterable[Any], config: Any, *, held_tickers: set[str] | None = None,
-                      readiness: Mapping[str, Mapping[str, Any]] | None = None) -> list[Any]:
-    """Select deterministic probability candidates from leaderboard rows.
-
-    Rows are expected to expose ticker, basket, rank, percentile, eligible,
-    blocked, and optionally persistence. Held tickers are included only when
-    configured; in overlay mode they compete inside their own basket.
-    """
+def _ordered_candidates(rows: Iterable[Any], config: Any, *,
+                        held_tickers: set[str] | None = None,
+                        readiness: Mapping[str, Mapping[str, Any]] | None = None
+                        ) -> tuple[list[Any], list[Any]]:
+    """(configured slots, ordered backfill queue) for the screen-approved rows."""
     held = held_tickers or set()
+    limit = max(0, int(config.get("probability.candidates.max_forecasts_per_bar", 5)))
     source = config.get("probability.candidates.source", "leaderboard")
     include_held = bool(config.get("probability.candidates.include_held", True))
     top_n = int(config.get("probability.candidates.top_n",
                           config.get("leaderboard.entry.top_n", 5)))
     require_persistence = bool(config.get("probability.candidates.require_persistence", False))
     required_bars = int(config.get("leaderboard.entry.consecutive_bars", 1))
-    limit = int(config.get("probability.candidates.max_forecasts_per_bar", 5))
     priority = {name: i for i, name in enumerate(
         config.get("probability.candidates.basket_priority", []) or [])}
 
@@ -167,7 +176,7 @@ def select_candidates(rows: Iterable[Any], config: Any, *, held_tickers: set[str
                         and (not require_persistence
                              or getattr(row, "persistence", 0) >= required_bars))]
     if allocation_fingerprint(config) is not None:
-        return _select_overlay(selected, config, readiness=readiness or {})
+        return _overlay_order(selected, config, readiness=readiness or {})
 
     def key(row: Any) -> tuple:
         ticker = getattr(row, "ticker", "")
@@ -180,7 +189,20 @@ def select_candidates(rows: Iterable[Any], config: Any, *, held_tickers: set[str
             ticker,
         )
 
-    return sorted(selected, key=key)[:max(0, limit)]
+    ordered = sorted(selected, key=key)
+    return ordered[:limit], ordered[limit:]
+
+
+def select_candidates(rows: Iterable[Any], config: Any, *, held_tickers: set[str] | None = None,
+                      readiness: Mapping[str, Mapping[str, Any]] | None = None) -> list[Any]:
+    """Select deterministic probability candidates from leaderboard rows.
+
+    Rows are expected to expose ticker, basket, rank, percentile, eligible,
+    blocked, and optionally persistence. Held tickers are included only when
+    configured; in overlay mode they compete inside their own basket.
+    """
+    return _ordered_candidates(rows, config, held_tickers=held_tickers,
+                               readiness=readiness)[0]
 
 
 def select_with_coverage(rows: Iterable[Any], config: Any, *,
@@ -190,11 +212,13 @@ def select_with_coverage(rows: Iterable[Any], config: Any, *,
     """Candidate selection plus the §4.3 screen-failure contract.
 
     An empty screen writes a coverage warning and allows no new entries; the
-    `source: all` override stays visible in the returned record.
+    `source: all` override stays visible in the returned record. `deferred_rows`
+    is the ordered backfill queue for slots freed before a forecast is made.
     """
     rows = list(rows)
-    selected = select_candidates(rows, config, held_tickers=held_tickers,
-                                 readiness=readiness)
+    selected, deferred_rows = _ordered_candidates(rows, config,
+                                                   held_tickers=held_tickers,
+                                                   readiness=readiness)
     scored = [row for row in rows
               if getattr(row, "eligible", False) and not getattr(row, "blocked", False)]
     warning = None
@@ -207,4 +231,5 @@ def select_with_coverage(rows: Iterable[Any], config: Any, *,
     return {"candidates": selected, "coverage_warning": warning,
             "entries_allowed": warning is None,
             "source": config.get("probability.candidates.source", "leaderboard"),
-            "scored": len(scored), "deferred": deferred}
+            "scored": len(scored), "deferred": deferred,
+            "deferred_rows": deferred_rows}

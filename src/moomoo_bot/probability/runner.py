@@ -215,12 +215,23 @@ class ProbabilityRunner:
         if not selection["entries_allowed"]:
             return out
         screen = self._screen_hash()
-        for row in selection["candidates"]:
-            self._run_candidate(row, screen=screen, now=now, out=out)
+        limit = max(0, int(cfg.get("probability.candidates.max_forecasts_per_bar", 5)))
+        selected_ids = {id(row) for row in selection["candidates"]}
+        queue = list(selection["candidates"]) + list(selection.get("deferred_rows") or [])
+        attempted = 0
+        for row in queue:
+            if attempted >= limit:
+                break
+            if id(row) not in selected_ids:
+                out.setdefault("backfilled", []).append(row.ticker)
+            if self._run_candidate(row, screen=screen, now=now, out=out):
+                attempted += 1
         return out
 
     def _run_candidate(self, row: Any, *, screen: str, now: datetime,
-                       out: dict[str, Any]) -> None:
+                       out: dict[str, Any]) -> bool:
+        """Run one candidate; True once a forecast call is attempted (including
+        a refusal), False when geometry or evidence rejects it first."""
         cfg = self._cfg()
         ticker = row.ticker
         # history_bars caps the broker backfill only (S3); analysis reads all stored bars
@@ -231,12 +242,21 @@ class ProbabilityRunner:
             self._skip(ticker, f"geometry rejected: {exc}", now)
             out["decisions"].append({"ticker": ticker, "action": "skipped",
                                      "reason": f"geometry rejected: {exc}"})
-            return
+            return False
         if geometry is None:
             self._skip(ticker, "no measurable ATR", now)
             out["decisions"].append({"ticker": ticker, "action": "skipped",
                                      "reason": "no measurable ATR"})
-            return
+            return False
+        if not self._session_entry_allowed(geometry, now):
+            # The same rule as the policy session_window gate, applied before the
+            # forecast so an untradeable window never produces a label that can
+            # only end as cross_close.
+            reason = "outcome window does not fit before the close"
+            self._skip(ticker, reason, now)
+            out["decisions"].append({"ticker": ticker, "action": "skipped",
+                                     "reason": reason})
+            return False
         base = base_rate_snapshot(ticker, bars, geometry, cfg,
                                   calendar=self._calendar, as_of=now)
         base_id = self._store.append("base_rate_snapshot", base,
@@ -260,7 +280,7 @@ class ProbabilityRunner:
             self._skip(ticker, "no recent evidence", now)
             out["decisions"].append({"ticker": ticker, "action": "skipped",
                                      "reason": "no recent evidence"})
-            return
+            return False
         position = next((p for p in (snap.positions if snap is not None else [])
                          if p.ticker == ticker), None)
         request = ForecastRequest(
@@ -295,7 +315,7 @@ class ProbabilityRunner:
                                producer="probability_runner", subject=ticker,
                                recorded_at=now)
             out["forecasts"].append({"ticker": ticker, "refused": str(exc)})
-            return
+            return True
         out["forecasts"].append({"ticker": ticker, "record": outcome.record_id,
                                  "tradeable": outcome.tradeable,
                                  "issues": list(outcome.issues)})
@@ -303,6 +323,7 @@ class ProbabilityRunner:
             row, outcome, geometry=geometry, screen=screen, scope=scope, fit=fit,
             drift=drift, base=base, quote=quote, quote_fresh=quote_fresh,
             now=now, out=out)
+        return True
 
     def _decide_and_enter(self, row: Any, outcome: Any, *, geometry: Geometry,
                           screen: str, scope: FitScope, fit: dict | None,

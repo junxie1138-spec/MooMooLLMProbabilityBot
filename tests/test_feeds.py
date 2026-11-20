@@ -290,6 +290,84 @@ def test_cross_ticker_same_url_keeps_both_attributions(tmp_path):
     assert sorted(tuple(r.payload["tickers"]) for r in recs) == [("AMD",), ("NVDA",)]
 
 
+def test_connectors_follow_the_live_ticker_source(tmp_path):
+    live = ["NVDA", "AMD"]
+    seen = []
+
+    def get(url, headers=None):
+        seen.append(url)
+        if "news.example" in url:
+            return NEWS_RSS
+        if "data.alpaca.markets" in url:
+            return ALPACA_NEWS
+        raise AssertionError(f"unexpected fetch: {url}")
+
+    secrets_path = tmp_path / "secrets.yaml"
+    secrets_path.write_text("alpaca:\n  api_key_id: kid\n  api_secret_key: sekrit\n")
+    cfg = make_config(sec_filings=False, earnings=False, macro=False,
+                      alpaca_news=True, news=True)
+    connectors = build_connectors(cfg, Secrets(secrets_path), tickers=lambda: live,
+                                  http_get=get)
+    connectors["news"].fetch()
+    connectors["alpaca_news"].fetch()
+    assert any("q=NVDA" in u for u in seen) and any("q=AMD" in u for u in seen)
+    assert "symbols=NVDA,AMD" in next(u for u in seen if "data.alpaca.markets" in u)
+
+    live.append("INTC")  # discovery adds a name without a restart
+    seen.clear()
+    connectors["news"].fetch()
+    connectors["alpaca_news"].fetch()
+    assert any("q=INTC" in u for u in seen)
+    assert "symbols=NVDA,AMD,INTC" in next(u for u in seen if "data.alpaca.markets" in u)
+
+
+def test_one_throttled_ticker_does_not_drop_the_poll():
+    def get(url, headers=None):
+        if "q=AMD" in url:
+            raise OSError("429 Too Many Requests")
+        return NEWS_RSS
+
+    conn = RssConnector("news", ["https://news.example/rss?q={ticker}"], "news", False,
+                        ["NVDA", "AMD"], per_ticker=True, http_get=get)
+    assert [i.tickers for i in conn.fetch()] == [["NVDA"]]
+
+
+def test_per_ticker_requests_rotate_across_polls():
+    seen = []
+
+    def get(url, headers=None):
+        seen.append(url)
+        return NEWS_RSS
+
+    conn = RssConnector("news", ["https://news.example/rss?q={ticker}"], "news", False,
+                        ["AAA", "BBB", "CCC"], per_ticker=True, http_get=get, batch_size=2)
+    assert [i.tickers for i in conn.fetch()] == [["AAA"], ["BBB"]]
+    # next poll wraps around, so the universe is covered over several polls
+    assert [i.tickers for i in conn.fetch()] == [["CCC"], ["AAA"]]
+    assert len(seen) == 4
+
+
+def test_config_caps_per_ticker_requests(tmp_path):
+    seen = []
+
+    def get(url, headers=None):
+        seen.append(url)
+        return EDGAR if "efts.sec.gov" in url else NEWS_RSS
+
+    secrets_path = tmp_path / "secrets.yaml"
+    secrets_path.write_text("{}\n")
+    cfg = make_config(sec_filings=True, news=True, earnings=False, macro=False,
+                      alpaca_news=False, max_ticker_requests_per_poll=2)
+    connectors = build_connectors(cfg, Secrets(secrets_path),
+                                  tickers=lambda: ["AAA", "BBB", "CCC", "DDD"],
+                                  http_get=get)
+    connectors["news"].fetch()
+    assert len(seen) == 2
+    seen.clear()
+    connectors["sec_filing"].fetch()
+    assert len(seen) == 2
+
+
 def test_earnings_attributes_only_mentioned_tickers(tmp_path):
     rss = b"""<rss><channel>
 <item><title>Nvidia beats earnings</title><link>https://e.example/1</link>

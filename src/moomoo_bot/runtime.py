@@ -217,7 +217,7 @@ class Runtime:
         self.risk = RiskEngine(store, cfg, self.portfolio, self.calendar, self.execution,
                                client=self.client, trigger_engine=self.triggers,
                                now=now, alert=self._alert)
-        self.laya = laya or Laya(cfg)
+        self.laya = laya or Laya(cfg, tickers=lambda: self.tickers)
         self.news = NewsVelocity(store, cfg, now=now, risk_sink=self.risk)
         self.features = IntradayFeatures(cfg, self.recorder, now=now)
         self.correlation = CorrelationEngine(store, cfg, self.baskets, self.recorder, now=now)
@@ -256,7 +256,8 @@ class Runtime:
                         "the discretionary research cycle will still dispatch agent calls; "
                         "set it false at cutover")
         self.feeds = FeedRunner(
-            store, build_connectors(cfg, secrets or Secrets()) if connectors is None
+            store, build_connectors(cfg, secrets or Secrets(),
+                                    tickers=lambda: self.tickers) if connectors is None
             else connectors, now=now,
             max_item_age_seconds=float(cfg.get("feeds.max_item_age_seconds", 604800)))
         self.worker = InterpretationWorker(cfg, self.client, store, http_get=http_get,

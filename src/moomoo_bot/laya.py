@@ -12,7 +12,7 @@ import html
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Callable
 
 from .clock import now_utc, parse_utc
 from .config import ConfigSnapshot
@@ -29,7 +29,8 @@ def _sentences(text: str) -> list[str]:
 
 
 class Laya:
-    def __init__(self, config: ConfigSnapshot):
+    def __init__(self, config: ConfigSnapshot, *,
+                 tickers: list[str] | Callable[[], list[str]] | None = None):
         # short all-caps aliases are ticker symbols (MU, NVDA): case-sensitive
         # so prose like "the mu variant" doesn't match; name aliases stay insensitive
         self._entity_res: dict[str, list[tuple[str, re.Pattern]]] = {
@@ -39,6 +40,11 @@ class Laya:
                 for alias in aliases]
             for ticker, aliases in config.get("laya.entities", {}).items()
         }
+        # live tradeable universe (baskets + held) covers names the static
+        # entity list never names; discovery rotates that pool daily
+        self._tickers = tickers
+        self._extra_res: dict[str, list[tuple[str, re.Pattern]]] = {}
+        self._extra_for: tuple[str, ...] | None = None
         self._keyword_res: dict[str, list[tuple[str, re.Pattern]]] = {
             category: [(kw, re.compile(r"\b" + re.escape(kw) + r"\b", re.IGNORECASE))
                        for kw in keywords]
@@ -49,6 +55,19 @@ class Laya:
 
     # -- Job A: deterministic extraction + admission ---------------------------
 
+    def _entity_patterns(self) -> dict[str, list[tuple[str, re.Pattern]]]:
+        """Configured aliases plus a bare-symbol fallback for every tradeable
+        name the static list does not cover."""
+        if self._tickers is None:
+            return self._entity_res
+        current = tuple(self._tickers() if callable(self._tickers) else self._tickers)
+        if current != self._extra_for:
+            self._extra_res = {
+                t: [(t, re.compile(r"\b" + re.escape(t) + r"\b", 0))]
+                for t in current if t not in self._entity_res}
+            self._extra_for = current
+        return {**self._entity_res, **self._extra_res}
+
     def extract(self, title: str, text: str) -> dict[str, Any]:
         body = f"{title}. {text}" if title else text
         body = html.unescape(re.sub(r"<[^>]+>", " ", body))
@@ -58,9 +77,10 @@ class Laya:
         keyword_matches: dict[str, list[str]] = {}
         matched: list[str] = []
         matched_idx: set[int] = set()
+        entity_patterns = self._entity_patterns()
         for i, sentence in enumerate(sentences):
             hit = False
-            for ticker, patterns in self._entity_res.items():
+            for ticker, patterns in entity_patterns.items():
                 aliases = sorted({alias for alias, pat in patterns if pat.search(sentence)})
                 if aliases:
                     entity_matches.setdefault(ticker, []).extend(

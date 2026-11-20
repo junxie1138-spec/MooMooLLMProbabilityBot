@@ -23,10 +23,11 @@ decision path**, not the existing data, leaderboard, risk, or execution foundati
 Probability operation requires a deliberate configuration change and restart;
 this repository does not silently enable it.
 
-The checked-in account pin is `5827152`, the generic paper test book, not the
-`5829978` challenge book. Restore the contest pin before competition operation
-and verify account state at startup; sizing uses actual broker equity, not the
-configured $100k initial challenge stake.
+The checked-in account pin is `5828025`, the normal "US Margin Account [Paper
+Trading]" book on the current login, not the `5830191` challenge book. The live
+transport refuses any other account id (hard-coded `ALLOWED_ACCOUNT_ID`), so a
+config edit alone cannot move trading to another book. Sizing uses actual broker
+equity, not the configured $100k initial challenge stake.
 
 | Setting | Checked-in value | Probability cutover value |
 | --- | --- | --- |

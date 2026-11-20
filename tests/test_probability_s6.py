@@ -610,6 +610,30 @@ def test_overlay_caps_a_basket_at_its_share():
     assert "TSLA" in {r.ticker for r in chosen}
 
 
+def test_overlay_never_selects_the_same_row_twice():
+    cfg = config_with(probability__candidates__allocation_mode="overlay",
+                      probability__candidates__max_forecasts_per_bar=5,
+                      probability__candidates__basket_priority=["broad_etf", "low_vol"])
+    rows = [row(f"ETF{i}", "broad_etf", i) for i in range(1, 6)]
+    rows += [row("TSLA", "low_vol", 1)]
+    report = select_with_coverage(rows, cfg)
+    chosen = [r.ticker for r in report["candidates"]]
+    assert len(chosen) == len(set(chosen))
+    assert chosen.count("TSLA") == 1
+    assert [r.ticker for r in report["deferred_rows"]] == ["ETF4", "ETF5"]
+
+
+def test_deferred_rows_order_the_slot_backfill_queue():
+    cfg = config_with(probability__candidates__top_n=2,
+                      probability__candidates__max_forecasts_per_bar=2,
+                      probability__candidates__basket_priority=["high_vol", "broad_etf"])
+    rows = [row("NVDA", "high_vol", 1), row("AMD", "high_vol", 2),
+            row("SPY", "broad_etf", 1), row("QQQ", "broad_etf", 2)]
+    report = select_with_coverage(rows, cfg)
+    assert [r.ticker for r in report["candidates"]] == ["NVDA", "AMD"]
+    assert [r.ticker for r in report["deferred_rows"]] == ["SPY", "QQQ"]
+
+
 def test_overlay_skips_correlated_rows_by_cluster_then_sector():
     cfg = config_with(probability__candidates__allocation_mode="overlay",
                       probability__candidates__max_forecasts_per_bar=3,

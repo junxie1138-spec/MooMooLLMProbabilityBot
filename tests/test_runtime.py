@@ -211,13 +211,13 @@ def test_start_refuses_without_a_pinned_paper_account(env):
 def test_start_connects_reconciles_and_backfills(env):
     rt = env.runtime
     out = rt.start()
-    assert out["paper_acc_id"] == 5827152
+    assert out["paper_acc_id"] == 5828025
     assert set(out["recovery"]) >= {"matched", "ambiguous"}
     assert rt.started and rt.execution.ready
     assert sum(out["backfill"].values()) > 0
     bars = env.store.query(type="bar", subject="NVDA", limit=1000)
     assert bars and all(b.payload["completed"] for b in bars)
-    assert any("5827152" in m for m in rt.notifier.sent)
+    assert any("5828025" in m for m in rt.notifier.sent)
 
 
 def test_restart_recovers_before_any_submission(env):

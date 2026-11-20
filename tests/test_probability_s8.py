@@ -219,6 +219,30 @@ def test_probability_bar_close_is_the_only_entry_path(tmp_path, monkeypatch):
     env.store.close()
 
 
+def test_bar_close_backfills_a_slot_skipped_before_a_forecast(tmp_path, monkeypatch):
+    cfg = probability_config(probability__candidates__max_forecasts_per_bar=2)
+    env = fresh_env(tmp_path, monkeypatch, config=cfg)
+    runner = env.runtime.probability_runner
+    original = runner._run_candidate
+    calls: list[str] = []
+
+    def fake(row, *, screen, now, out):
+        calls.append(row.ticker)
+        if len(calls) <= 2:  # both configured slots are unforecastable
+            out["decisions"].append({"ticker": row.ticker, "action": "skipped",
+                                     "reason": "no recent evidence"})
+            return False
+        return original(row, screen=screen, now=now, out=out)
+
+    monkeypatch.setattr(runner, "_run_candidate", fake)
+    probability = tick_at(env, 10, 0)["bar_close"]["probability"]
+    assert probability["candidates"] == ["SPY", "NVDA"]
+    assert [f["ticker"] for f in probability["forecasts"]] == ["AMD"]
+    assert probability["backfilled"] == ["AMD"]
+    assert calls == ["SPY", "NVDA", "AMD"]
+    env.store.close()
+
+
 def test_entry_pipeline_and_agent_queues_never_fire_in_probability_mode(
         tmp_path, monkeypatch):
     env = fresh_env(tmp_path, monkeypatch)
@@ -315,10 +339,23 @@ def test_screen_failure_writes_a_coverage_warning_and_no_entries(tmp_path, monke
 def test_entry_is_refused_inside_the_session_close_window(tmp_path, monkeypatch):
     env = fresh_env(tmp_path, monkeypatch)
     out = tick_at(env, 15, 45)["bar_close"]["probability"]
-    decisions = [d for d in out["decisions"] if d["action"] == "no-action"]
-    assert decisions, out
-    assert any("session" in " ".join(d["reasons"]) for d in decisions)
+    assert out["candidates"]  # the screen still runs
+    assert out["forecasts"] == [], "no forecast whose window cannot finish"
+    skipped = [d for d in out["decisions"] if d["action"] == "skipped"]
+    assert skipped and all("close" in d["reason"] for d in skipped), out["decisions"]
+    kinds = [r.payload.get("kind") for r in env.store.query(type="extraction", limit=100)]
+    assert "forecast_skipped" in kinds
+    assert env.store.query(type="forecast", limit=10) == []
     assert env.store.query(type="trade", limit=10) == []
+    env.store.close()
+
+
+def test_a_window_that_ends_before_the_close_still_forecasts(tmp_path, monkeypatch):
+    env = fresh_env(tmp_path, monkeypatch)
+    out = tick_at(env, 14, 45)["bar_close"]["probability"]
+    # 14:45 + 60m horizon + 5m buffer = 15:50, inside the session
+    assert out["forecasts"], out["decisions"]
+    assert not [d for d in out["decisions"] if d["action"] == "skipped"]
     env.store.close()
 
 

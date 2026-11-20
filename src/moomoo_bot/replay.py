@@ -412,8 +412,12 @@ class BarReplay:
                     name = gate["gate"]
                     gates[name] = gates.get(name, 0) + 1
         trades = self.runtime.brackets.trades()
+        skips = Counter(r.payload.get("reason") for r in
+                        self.store.query(type="extraction", limit=READ_ALL)
+                        if r.payload.get("kind") == "forecast_skipped")
         return {**section,
                 "forecasts_by_ticker": dict(Counter(r.payload["ticker"] for r in forecasts)),
+                "forecast_skips": dict(skips),
                 "exit_reasons": dict(Counter(t["exit_reason"] for t in trades if t.get("exit_reason"))),
                 "unlabelable_reasons": dict(Counter(r.payload["reason"] for r in labels
                                                    if r.payload.get("unlabelable"))),

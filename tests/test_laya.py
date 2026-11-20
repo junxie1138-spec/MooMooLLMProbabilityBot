@@ -288,3 +288,13 @@ def test_quote_records_do_not_count_as_feed_activity(laya, config):
     assert laya.coverage_warnings(store, tickers, health) == []
     _append_item(store, *CORPUS[0][:2], CORPUS[0][2])  # real feed activity, no admissions
     assert laya.coverage_warnings(store, tickers, health) == tickers
+
+
+def test_live_universe_symbols_match_and_rotate(config):
+    live = ["NVDA", "INTC"]
+    laya = Laya(config, tickers=lambda: live)
+    found = laya.extract("INTC guidance cut", "INTC lowers guidance for the quarter.")
+    assert "INTC" in found["entities"]
+    live.append("PANW")  # discovery adopts a new basket name mid-run
+    assert "PANW" in laya.extract("PANW outlook", "PANW raises guidance.")["entities"]
+    assert "INTC" in laya.extract("INTC outlook", "INTC guidance.")["entities"]

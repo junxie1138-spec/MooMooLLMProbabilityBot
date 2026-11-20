@@ -7,10 +7,10 @@
 # engine=probability requires probability.enabled=true; leaderboard requires false.
 # Review docs/runbook.md before cutover: managed brackets have no broker-side stop.
 strategy:
-  engine: leaderboard                 # leaderboard | probability (v2 migration); hot reload rejects a change — restart to switch
+  engine: probability                 # leaderboard | probability (v2 migration); hot reload rejects a change — restart to switch
 
 probability:
-  enabled: false
+  enabled: true
   bar_minutes: 15
   history_bars: 370                   # current broker limit until paging is verified
   bar_max_age_seconds: 1200
@@ -62,7 +62,7 @@ probability:
 
   calibration:
     min_independent_windows: 60
-    min_effective_days: 20
+    min_effective_days: 16               # one startup backfill page; scripts/backfill_history.py raises the store to ~30 sessions
     prior_w: 0.5
     refit_seconds: 900
     min_new_labels: 20
@@ -136,7 +136,7 @@ orchestrator:
   research_cycle:
     # Explicit true preserves the legacy cycle; set false at probability cutover.
     # Advisory cycles cannot authorize probability-mode buys.
-    enabled: true
+    enabled: false
 
 market:
   timezone: America/New_York          # all session logic; never a fixed UTC offset
@@ -149,9 +149,8 @@ market:
 
 universe:
   tickers: [NVDA, AMD, GOOGL, MU, TSLA]
-  capital: 100000                      # the competition's $100k virtual stake; must match
-                                       # the contest book when pinned (5829978). The
-                                       # current test book (5827152) holds $1M. Initial
+  capital: 100000                      # the competition's $100k virtual stake. The
+                                       # pinned book (5828025) holds ~$1M. Initial
                                        # bankroll only — live sizing always uses broker
                                        # equity, never this value.
 
@@ -198,11 +197,13 @@ broker:
   # The ONLY account this bot may trade. Read once at connect, never re-read
   # per cycle, so hot config edits cannot move orders to another book. Unset or
   # wrong fails closed; it never defaults to another book.
-  #   5829978 = "Moomoo x Qoder AI Paper Trading Agent Challenge" (contest book)
-  #   5827152 = "US Margin Account [Paper Trading]" (generic test book)
-  # Switched to 5827152 on 2026-11-18 at operator request; restore 5829978
-  # before the competition.
-  paper_acc_id: 5827152
+  # Hard rule (moomoo_mcp.ALLOWED_ACCOUNT_ID): the live transport refuses any
+  # account id other than 5828025, so pointing this elsewhere cannot trade.
+  # Current login (verified 2026-11-19 via sim_trade_account_list):
+  #   5828025 = "US Margin Account [Paper Trading]" (normal US paper book, ~$1M)
+  #   5830191 = "Moomoo x Qoder AI Paper Trading Agent Challenge" (contest book — blocked)
+  # 5829978 / 5827152 belong to a different login and are not visible here.
+  paper_acc_id: 5828025
   market_id: 100                       # US margin/short paper market
   reconnect_backoff_seconds: [1, 2, 5, 10, 30, 60]
   rate_limits:                        # conservative until S1 gate 8 verifies real limits
@@ -371,6 +372,10 @@ feeds:
   x: false                            # optional; missing social data never blocks anything
   reddit: false
   poll_interval_seconds: 60
+  max_ticker_requests_per_poll: 6     # per-ticker feeds (news RSS, EDGAR, social) cost ~1-3s
+                                      # per request; fetch a rotating window each poll so the
+                                      # full tradeable universe is covered in minutes, and one
+                                      # slow feed cannot stall the tick that evaluates exits
   max_item_age_seconds: 604800        # drop items older than 7 days at ingest: Google News
                                       # RSS serves years-old evergreen quote pages, and they
                                       # starved fresh items in the interpretation backlog
