@@ -919,9 +919,9 @@ def test_legacy_position_is_left_until_flat(tmp_path, monkeypatch):
 
 def test_shipped_cutover_values_are_pinned():
     cfg = real_config()
-    assert cfg.get("strategy.engine") == "leaderboard"
-    assert cfg.get("probability.enabled") is False
-    assert cfg.get("orchestrator.research_cycle.enabled") is True
+    assert cfg.get("strategy.engine") == "probability"
+    assert cfg.get("probability.enabled") is True
+    assert cfg.get("orchestrator.research_cycle.enabled") is False
     assert cfg.get("probability.cutover.legacy_position") == "leave_until_flat"
 
 

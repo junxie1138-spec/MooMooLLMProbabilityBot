@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 
+from helpers import DAY
 from moomoo_bot.broker.fake import FakeBroker
 from moomoo_bot.broker.rate_limit import RateLimiter
 from moomoo_bot.broker.session import BrokerSession
@@ -145,6 +146,9 @@ def test_quotes_appended_with_per_ticker_staleness(env):
 
 def test_broker_market_state_wired_into_calendar(env):
     fake, _, _, clock, _, _ = env
+    # pin a known regular-session weekday: the real clock makes this test
+    # fail on weekends and holidays
+    clock.t = DAY.replace(hour=10)
     fake2 = FakeBroker()
     session2 = BrokerSession(fake2, sleep=lambda s: None)
     session2.connect()

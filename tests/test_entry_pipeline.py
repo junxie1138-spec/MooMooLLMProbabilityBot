@@ -25,6 +25,7 @@ from moomoo_bot.broker.fake import FakeBroker
 from moomoo_bot.broker.types import OrderRequest
 from moomoo_bot.calendar import MarketCalendar
 from moomoo_bot.clock import to_utc_iso
+from moomoo_bot.config import ConfigSnapshot
 from moomoo_bot.correlation import cluster_factors
 from moomoo_bot.execution import ExecutionEngine
 from moomoo_bot.interpret import BudgetLedger, QcaClient
@@ -47,7 +48,12 @@ TARGET = 0.0546875
 
 def make_env(monkeypatch, *, cfg=None, now=NOW, cash=100_000.0, tickers=None, prices=None):
     st = store()
-    cfg = cfg if cfg is not None else config_with()
+    values = (cfg if cfg is not None else config_with()).values
+    # this suite pins the leaderboard entry path; the shipped config is probability mode
+    values.setdefault("strategy", {})["engine"] = "leaderboard"
+    values.setdefault("probability", {})["enabled"] = False
+    values.setdefault("orchestrator", {}).setdefault("research_cycle", {})["enabled"] = True
+    cfg = ConfigSnapshot(values)
     clock = Clock(now)
     monkeypatch.setattr(fake_mod, "now_utc", clock)
     book = {**PRICES, **(prices or {})}
@@ -396,7 +402,9 @@ def test_no_portfolio_snapshot_proposes_nothing(monkeypatch):
 
 
 def test_entries_are_paced_per_bar_in_rank_order(monkeypatch):
-    env = make_env(monkeypatch)
+    # isolate the per-bar pacing: at the shipped 10% high_vol ceiling the
+    # basket cap binds before the third name is reached
+    env = make_env(monkeypatch, cfg=config_with(leaderboard__ceilings__high_vol=0.35))
     write_row(env, "TSLA", rank=3)
     write_row(env, "AMD", rank=2)
     write_row(env, "NVDA", rank=1)

@@ -133,8 +133,8 @@ def test_entry_modes_are_mutually_exclusive(tmp_path):
 
 
 def test_research_cycle_default_is_off_in_probability_mode():
-    leaderboard = config_with()
-    assert research_cycle_enabled(leaderboard) is True  # explicit true in the shipped file
+    shipped = config_with()
+    assert research_cycle_enabled(shipped) is False  # probability cutover: explicit false
     unset = config_with(strategy__engine="leaderboard", probability__enabled=False)
     values = unset.values
     values.pop("orchestrator")

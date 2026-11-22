@@ -137,6 +137,14 @@ def make_runtime(env, **over):
     return Runtime(env.store, config, env.session, **kwargs)
 
 
+def leaderboard_config(**overrides):
+    """The shipped engine is probability mode; these tests pin the leaderboard
+    wiring that stays constructed but never fires there."""
+    return config_with(strategy__engine="leaderboard", probability__enabled=False,
+                       orchestrator__research_cycle__enabled=True,
+                       universe__tickers=TICKERS, **overrides)
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     clock = Clock(DAY.replace(hour=10, minute=0))
@@ -306,8 +314,9 @@ def test_tick_order_runs_risk_before_cycles_and_orders(env):
     rt.tick()
     assert seen.index("risk") < seen.index("orders")
     assert seen.index("bar_close") < seen.index("run_cycles")
-    # feed interpretation blocks on LLM agents; bar writes must not queue behind it
-    assert seen.index("bar_close") < seen.index("poll_feeds")
+    # probability mode defers the bar write behind feed interpretation so the
+    # risk/exits pass always precedes the agent-heavy bar close
+    assert seen.index("poll_feeds") < seen.index("risk") < seen.index("bar_close")
 
 
 def test_daily_features_written_only_at_the_closing_bar(env):
@@ -459,7 +468,7 @@ def test_runtime_polls_every_ranked_name_not_just_the_research_universe(env):
 
 
 def test_entry_gate_refuses_an_unconfirmed_rank(env):
-    rt = env.runtime
+    rt = make_runtime(env, config=leaderboard_config())
     rt.start()
     for ticker in ("NVDA", "AMD"):
         add_news(env.store, f"{ticker} earnings beat revenue estimates", ticker=ticker,
@@ -482,7 +491,7 @@ def test_entry_gate_refuses_an_unconfirmed_rank(env):
 
 
 def test_cycle_budget_stops_after_the_first_cycle(env):
-    cfg = config_with(universe__tickers=TICKERS, runtime__cycles_budget_seconds=0)
+    cfg = leaderboard_config(runtime__cycles_budget_seconds=0)
     rt = make_runtime(env, config=cfg)
     rt.start()
     for ticker in ("NVDA", "AMD"):
@@ -520,7 +529,8 @@ def test_cluster_factors_are_wired_into_the_live_validator(env):
     semis = next(f for f in factors if f.name == "sector:semis")
     assert set(semis.members) >= {"NVDA", "AMD"}
     assert semis.max_weight == pytest.approx(0.25)
-    assert rt.validator._entry_gate == rt.pipeline.entry_block_reason
+    # probability entries are gated by forecast records, not the leaderboard rank gate
+    assert rt.validator._entry_gate is None
 
 
 # -- hot reload -----------------------------------------------------------------
@@ -901,7 +911,7 @@ def test_bracket_preempt_wiring_is_pinned_in_probability_mode(tmp_path, monkeypa
 
 
 def test_no_bracket_preempt_wiring_in_leaderboard_mode(env):
-    rt = env.runtime
+    rt = make_runtime(env, config=leaderboard_config())
     assert rt.brackets is None
     assert rt.risk.exit_preempt is None
     assert rt.controls.bracket_preempt is None
@@ -1001,12 +1011,12 @@ def test_probability_mode_alerts_when_the_research_cycle_is_left_enabled(tmp_pat
                for a in env.alerts)
 
 
-def test_bracket_tickers_hook_is_wired_only_in_probability_mode(tmp_path, monkeypatch, env):
-    assert env.runtime.controls.bracket_tickers is None  # leaderboard: no brackets
-    penv = probability_env(tmp_path, monkeypatch)
-    hook = penv.runtime.controls.bracket_tickers
+def test_bracket_tickers_hook_is_wired_only_in_probability_mode(env):
+    leaderboard = make_runtime(env, config=leaderboard_config())
+    assert leaderboard.controls.bracket_tickers is None  # leaderboard: no brackets
+    hook = env.runtime.controls.bracket_tickers
     assert callable(hook)
-    penv.runtime.brackets.tracked_tickers = lambda: ["NVDA"]
+    env.runtime.brackets.tracked_tickers = lambda: ["NVDA"]
     assert hook() == ["NVDA"]
 
 

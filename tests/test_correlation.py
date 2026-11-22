@@ -408,7 +408,8 @@ def test_cluster_factors_carry_the_bot_cap_not_the_static_one():
 
 
 def test_dynamic_cluster_cap_binds_through_the_existing_wall(monkeypatch):
-    env = make_env()
+    env = make_env(cfg=config_with(strategy__engine="leaderboard",
+                                   probability__enabled=False))
     base = base_returns(60)
     record(env, "NVDA", base)
     record(env, "AMD", with_rho(base, 0.8))
@@ -442,7 +443,8 @@ def test_an_exit_is_never_blocked_by_a_cluster_cap(monkeypatch):
 
 
 def test_without_the_provider_only_the_static_groups_bind(monkeypatch):
-    env = make_env()
+    env = make_env(cfg=config_with(strategy__engine="leaderboard",
+                                   probability__enabled=False))
     base = base_returns(60)
     record(env, "NVDA", base)
     record(env, "AMD", with_rho(base, 0.8))

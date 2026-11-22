@@ -158,11 +158,19 @@ def _close_replays():
     _OPEN.clear()
 
 
+def leaderboard_config(**overrides):
+    """The shipped engine is probability mode; these tests exercise the
+    leaderboard entry path through the replay harness."""
+    return config_with(strategy__engine="leaderboard", probability__enabled=False,
+                       orchestrator__research_cycle__enabled=True, **overrides)
+
+
 def run_replay(bars, **kw):
     """Run one path and keep the store open so the test can audit the evidence.
     Baskets are pinned: discovery rewrites the live file once per trading day, and
     a scenario must replay the classification it was written against."""
     kw.setdefault("baskets", {"high_vol": sorted(bars)})
+    kw.setdefault("config", leaderboard_config())
     replay = BarReplay(bars, transport=ReplayTransport(), **kw)
     _OPEN.append(replay)
     return replay.run(), replay
@@ -479,7 +487,7 @@ def test_correlation_spike_binds_cluster_caps_and_excess_goes_to_cash():
     days = [DAY, DAY + timedelta(days=1), DAY + timedelta(days=2)]
     bars = correlation_spike_bars(days)
     news = [n for start in session_starts(days) for n in news_at(sorted(bars), start)]
-    cfg = config_with(leaderboard__ceilings__high_vol=0.5)  # isolate the CLUSTER cap
+    cfg = leaderboard_config(leaderboard__ceilings__high_vol=0.5)  # isolate the CLUSTER cap
     report, replay = run_replay(bars, config=cfg, news=news)
 
     clusters = replay.store.query(type="correlation_snapshot", limit=10000)
@@ -596,7 +604,8 @@ def test_recorded_bars_round_trips_a_replay():
         assert {t: [b.end for b in bs] for t, bs in reread.items()} == \
             {t: [b.end for b in bs] for t, bs in bars.items()}
         second = BarReplay(reread, transport=ReplayTransport(), news=news,
-                           baskets={"high_vol": sorted(reread)})
+                           baskets={"high_vol": sorted(reread)},
+                           config=leaderboard_config())
         try:
             assert second.run()["final_equity"] == report["final_equity"]
         finally:
