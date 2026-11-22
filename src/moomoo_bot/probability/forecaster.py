@@ -17,6 +17,8 @@ from typing import Any, Iterable
 
 from ..bars import Bar, regime_of
 from ..clock import now_utc, to_et, to_utc_iso
+from ..config import flag_value
+from ..dreaming.memory import load_live_snapshot, select_live_notes
 from ..interpret import AgentError, AgentTransport, BudgetLedger, QcaClient
 from ..store.schemas import Forecast
 from ..store.store import EvidenceStore
@@ -99,10 +101,15 @@ class ForecastOutcome:
     tradeable: bool
 
 
-def build_context(request: ForecastRequest, config: Any) -> dict[str, Any]:
-    """The exact context a forecaster receives (PRD §7.2)."""
+def build_context(request: ForecastRequest, config: Any, *,
+                  review_notes: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The exact context a forecaster receives (PRD §7.2).
+
+    ``review_notes`` is the optional preloaded, approved dream-memory block.
+    When it is None the context is byte-for-byte the original prompt context.
+    """
     geometry = request.geometry
-    return {
+    context = {
         "task": "forecast",
         "ticker": request.ticker,
         "candidate": {
@@ -141,6 +148,9 @@ def build_context(request: ForecastRequest, config: Any) -> dict[str, Any]:
         "forecaster_version": request.forecaster_version,
         "prompt_version": str(config.get("probability.forecaster.prompt_version", "v1")),
     }
+    if review_notes is not None:
+        context["review_notes"] = review_notes
+    return context
 
 
 def recent_evidence(store: EvidenceStore, ticker: str, *, limit: int = 20,
@@ -241,6 +251,11 @@ class ForecastRunner:
         self.guard = ConcurrencyGuard(
             int(config.get("probability.forecaster.max_concurrent", 2)))
         self._requests: deque[datetime] = deque()
+        # Dream notes are preloaded once (construction), never fetched, joined,
+        # or validated on the forecast path. Disabled means no store read.
+        self._memory_snapshot = None
+        if flag_value(config.get("probability.dreaming.live.enabled", False)):
+            self._memory_snapshot = load_live_snapshot(store)
 
     # -- request budget ----------------------------------------------------------
 
@@ -262,7 +277,12 @@ class ForecastRunner:
     # -- run ------------------------------------------------------------------------
 
     def run(self, request: ForecastRequest) -> ForecastOutcome:
-        context = build_context(request, self._config)
+        review_notes = None
+        if self._memory_snapshot is not None:
+            review_notes = select_live_notes(
+                self._memory_snapshot, now=self._now(), basket=request.basket,
+                config=self._config)
+        context = build_context(request, self._config, review_notes=review_notes)
         raw: Any = {}
         issues: list[str] = []
         parsed: dict[str, Any] = {}
@@ -345,5 +365,19 @@ class ForecastRunner:
         record_id = self._store.append(
             "forecast", payload, producer=ROLE, subject=request.ticker,
             recorded_at=self._now())
+        if review_notes is not None:
+            # Audit only; the forecast schema is unchanged. The audit record is
+            # not evidence: search_evidence() skips this extraction kind, and
+            # the only reader is the dream-memory operator path.
+            self._store.append(
+                "extraction",
+                {"kind": "forecast_review_notes",
+                 "memory_version": review_notes["version"],
+                 "memory_record_id": self._memory_snapshot.record_id,
+                 "note_ids": [note["id"] for note in review_notes["notes"]],
+                 "note_count": len(review_notes["notes"]), "applied": True,
+                 "schema_version": 1},
+                producer=ROLE, subject=record_id, recorded_at=self._now(),
+                links=[{"rel": "forecast", "id": record_id}])
         return ForecastOutcome(record_id=record_id, payload=payload, parsed=parsed,
                                issues=list(issues), tradeable=tradeable)

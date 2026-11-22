@@ -132,6 +132,25 @@ probability:
     # false (the discretionary research cycle must be off in probability mode).
     legacy_position: leave_until_flat
 
+  # Offline dream review (scripts/dream.py): report-only by default. Approved
+  # notes are inert unless live.enabled is separately set true; notes never
+  # change probabilities, calibration, policy, sizing, or orders.
+  dreaming:
+    report_dir: data/dreams
+    review:
+      prompt_version: dream-review-v1
+      timeout_seconds: 240
+      max_cases: 40
+      per_ticker_cap: 3
+      max_evidence_per_case: 20
+      batch_size: 8
+    memory:
+      max_notes: 12
+    live:
+      enabled: false                  # separate explicit opt-in for prompt injection
+      max_notes: 3                    # hard cap per forecast prompt
+      max_note_chars: 240
+
 orchestrator:
   research_cycle:
     # Explicit true preserves the legacy cycle; set false at probability cutover.
@@ -694,6 +713,10 @@ agents:                               # IDs/versions are public metadata; creden
   # reaches this bar, it recommends revision, or it names contradictory evidence.
   critic: {scope: exposure_changing, agent_id: agent_00vz42xn4ctfkaesoxgy, agent_version: 1,
            model: efficient, prompt_version: v1, revise_min_severity: 0.6}
+  # Offline-only reviewer (scripts/dream.py). Register qoder-agents/dream-reviewer
+  # in QCA, then fill agent_id; leave unset to keep dreaming unable to dispatch.
+  dream_reviewer: {agent_id: null, agent_version: 1, model: efficient,
+                   prompt_version: dream-review-v1, enabled: false}
 
 store:
   path: data/evidence.sqlite3

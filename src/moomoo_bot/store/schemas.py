@@ -58,6 +58,11 @@ RECORD_TYPES = (
     "arrangement_run",
     "arrangement_snapshot",
     "arrangement_rejection",
+    # additive (dreaming): offline review runs/proposals and staged memory
+    # versions; never read or written by the trading path.
+    "dream_run",
+    "dream_proposal",
+    "dream_memory",
 )
 
 # -- decision state machine (§8.2, persisted names) ---------------------------

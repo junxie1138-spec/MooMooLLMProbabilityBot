@@ -245,11 +245,19 @@ uv run python scripts/leaderboard.py --summary
 uv run python scripts/measure_horizon.py
 uv run python scripts/calibrate.py --synthetic
 uv run python scripts/audit_trace.py
+uv run python scripts/dream.py status
 ```
 
 The horizon command rewrites its Markdown/JSON findings from stored bars.
 `calibrate.py` remains a legacy leaderboard-knob comparison tool; the probability
 runner fits Brier weights from matured forecast labels internally.
+
+Offline dream review is a separate, manual post-mortem: `scripts/dream.py run`
+reconstructs completed forecasts and their matured labels, stages evidence-check
+reminders, and writes a report; nothing is injected until an operator approves a
+staged version **and** `probability.dreaming.live.enabled` is set true. See
+[dreaming.md](dreaming.md) for the packet inputs, approval/disable/rollback
+workflow, and evaluation guidance.
 
 **The legacy trace audit is not a complete v2 acceptance test.** It expects a
 stored proposal per decision, whereas managed legs have system-authored decisions
@@ -300,6 +308,8 @@ completed.
 | Evidence, forecast, label, calibration, trade and order records | `data/evidence.sqlite3` |
 | OS-held instance lock | `data/evidence.sqlite3.lock` |
 | Weekly digests | `data/digests/` |
+| Dream review reports | `data/dreams/` |
+| Dream memory versions/proposals/runs | `data/evidence.sqlite3` (`dream_memory`, `dream_proposal`, `dream_run`) |
 | Legacy replay comparisons | `data/replay-comparisons.jsonl` |
 | Original broker findings | [gate-findings.md](gate-findings.md) and `.json` |
 | Probability broker findings | [gate-findings-v2.md](gate-findings-v2.md) and `.json` |

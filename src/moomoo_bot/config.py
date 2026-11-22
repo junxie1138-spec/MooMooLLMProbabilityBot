@@ -59,6 +59,23 @@ def validate_config(values: dict[str, Any]) -> None:
             f"orchestrator.research_cycle.enabled must be a bool, got {research['enabled']!r}")
 
 
+def flag_value(value: Any, default: bool = False) -> bool:
+    """Strict read for safety flags: only real booleans (or an explicit
+    true/false word) enable a feature. A quoted ``"false"`` must not become
+    ``True`` through ``bool()``."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("true", "1", "yes", "on"):
+            return True
+        if text in ("false", "0", "no", "off"):
+            return False
+    return default
+
+
 def research_cycle_enabled(config: "ConfigSnapshot") -> bool:
     """S8: the discretionary research cycle is off by default in probability
     mode; an explicit flag wins so re-enabling it is a config flip."""

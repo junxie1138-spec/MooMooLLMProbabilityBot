@@ -110,6 +110,9 @@ def search_evidence(
             continue
         if rec.type == "extraction" and p.get("admitted") is False:
             continue
+        if rec.type == "extraction" and p.get("kind") == "forecast_review_notes":
+            # dream audit record, not evidence: it carries historical note IDs
+            continue
         if ticker is not None:
             tickers = p.get("tickers") or ([p["ticker"]] if p.get("ticker") else [])
             if ticker not in tickers:

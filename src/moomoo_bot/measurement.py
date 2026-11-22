@@ -449,6 +449,13 @@ def _probability_section(store: EvidenceStore, start: date | None,
         trades[state] = trades.get(state, 0) + 1
     closed_r = [float(p["realized_r"]) for p in latest_trades.values()
                 if p.get("realized_r") is not None]
+    from .dreaming.memory import memory_state
+    dreaming = memory_state(store)
+    last_run = next((rec for rec in store.query(type="dream_run", limit=100000)
+                     if in_window(rec)), None)
+    dreaming["last_run"] = None if last_run is None else {
+        "status": last_run.payload.get("status"),
+        "staged_version": last_run.payload.get("staged_version")}
     return {
         "forecasts": sum(actions.values()), "forecast_actions": actions,
         "labels": {"total": len(labels), "unlabelable": unlabelable,
@@ -457,6 +464,7 @@ def _probability_section(store: EvidenceStore, start: date | None,
         "calibration": calibration, "drift": drift,
         "trades_by_state": trades,
         "trade_mean_realized_r": (sum(closed_r) / len(closed_r)) if closed_r else None,
+        "dreaming": dreaming,
     }
 
 
@@ -616,5 +624,16 @@ def render_digest(digest: dict[str, Any]) -> str:
         lines.append("  calibration: no fitted scope yet")
     drift = probability.get("drift")
     lines.append(f"  drift: {drift.get('status') if drift else 'none recorded'}")
+    dream = probability.get("dreaming") or {}
+    staged = dream.get("staged_version")
+    last_run = dream.get("last_run") or {}
+    active_version = dream.get("active_version")
+    active_text = (f"active v{active_version}" if active_version is not None
+                   else "no active version")
+    lines.append(
+        f"  dream memory: {dream.get('state', 'none')} "
+        f"({active_text}, {dream.get('active_notes', 0)} notes"
+        f"{'; staged v' + str(staged) if staged else ''}; last run "
+        f"{last_run.get('status') or 'none'}; report-only unless its live flag is on)")
     lines.append(digest["limitation"])
     return "\n".join(lines)

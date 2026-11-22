@@ -111,6 +111,21 @@ def test_similar_evidence_syndicated_copies(store):
     assert all(r["id"] != a for r in out)
 
 
+def test_search_skips_dream_review_note_extractions(store):
+    item = store.append("feed_item", {"ticker": "NVDA", "title": "NVDA news"},
+                        producer="news")
+    audit = store.append(
+        "extraction",
+        {"kind": "forecast_review_notes", "memory_version": 1,
+         "memory_record_id": "mem-1", "note_ids": ["note-1"], "note_count": 1,
+         "applied": True, "schema_version": 1},
+        producer="probability_forecaster", subject="f-1",
+        links=[{"rel": "forecast", "id": "f-1"}])
+    ids = {r["id"] for r in search_evidence(store)}
+    assert audit not in ids
+    assert item in ids
+
+
 def test_shingles_deterministic():
     text = "one two three four five six seven"
     assert shingles(text) == shingles(text)

@@ -273,7 +273,9 @@ def test_schema_addition_is_additive_only():
         "discovery_snapshot", "macro_context",
         # universe arrangement v1 (§8.7/§10)
         "plate_registry", "sensor_snapshot", "story_cluster", "story_member",
-        "arrangement_run", "arrangement_snapshot", "arrangement_rejection"}
+        "arrangement_run", "arrangement_snapshot", "arrangement_rejection",
+        # offline dreaming: runs, proposals, staged/active memory versions
+        "dream_run", "dream_proposal", "dream_memory"}
     st = store()
     for rtype in ("bar", "leaderboard_snapshot", "correlation_snapshot", "digest",
                   "discovery_snapshot"):
