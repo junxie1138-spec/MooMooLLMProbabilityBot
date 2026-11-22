@@ -23,11 +23,11 @@ decision path**, not the existing data, leaderboard, risk, or execution foundati
 Probability operation requires a deliberate configuration change and restart;
 this repository does not silently enable it.
 
-The checked-in account pin is `5828025`, the normal "US Margin Account [Paper
-Trading]" book on the current login, not the `5830191` challenge book. The live
-transport refuses any other account id (hard-coded `ALLOWED_ACCOUNT_ID`), so a
-config edit alone cannot move trading to another book. Sizing uses actual broker
-equity, not the configured $100k initial challenge stake.
+The checked-in account pin is `5830191`, the "Moomoo x Qoder AI Paper Trading
+Agent Challenge" contest book on the current login. The live transport refuses
+any other account id (hard-coded `ALLOWED_ACCOUNT_ID`), so a config edit alone
+cannot move trading to another book. Sizing uses actual broker equity, not the
+configured $100k initial challenge stake.
 
 | Setting | Checked-in value | Probability cutover value |
 | --- | --- | --- |
@@ -162,10 +162,12 @@ fallback. At each bar close the runner processes pending labels and refits
 - **Screen:** rank conformity and momentum within configured baskets. News
   gates momentum and entries but is not a weighted rank component. Daily
   discovery refreshes the low/high-volatility baskets while retaining held names;
-  broad ETFs and leveraged baskets stay manually maintained. Select up to five
-  names per basket, prioritize held names and basket order, and cap the total at
-  five forecasts per bar. Rank selects research candidates; it does not enter
-  the probability sizing formula.
+  broad ETFs and leveraged baskets stay manually maintained. Overlay allocation
+  gives every basket with candidates one forecast slot, then fills the remaining
+  slots by candidate score (rank, spread, liquidity, base-rate readiness) under a
+  per-basket cap, and caps the total at five forecasts per bar. Correlated names
+  in the same sector/theme count as one bet. Rank selects research candidates; it
+  does not enter the probability sizing formula.
 - **Geometry:** multi-session regular-hours ATR sets the stop, clamped to
   100–300 basis points, with a 1.5 reward/risk target. The current horizon is
   four 15-minute bars (one hour), still provisional pending measured comparison

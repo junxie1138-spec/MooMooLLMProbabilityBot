@@ -270,7 +270,10 @@ def test_schema_addition_is_additive_only():
         # v2 probability-entry types (plan S1, PRD §13.1)
         "forecast", "forecast_label", "base_rate_snapshot", "calibration_fit",
         "trade", "trade_transition",
-        "discovery_snapshot"}
+        "discovery_snapshot", "macro_context",
+        # universe arrangement v1 (§8.7/§10)
+        "plate_registry", "sensor_snapshot", "story_cluster", "story_member",
+        "arrangement_run", "arrangement_snapshot", "arrangement_rejection"}
     st = store()
     for rtype in ("bar", "leaderboard_snapshot", "correlation_snapshot", "digest",
                   "discovery_snapshot"):

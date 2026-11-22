@@ -211,13 +211,13 @@ def test_start_refuses_without_a_pinned_paper_account(env):
 def test_start_connects_reconciles_and_backfills(env):
     rt = env.runtime
     out = rt.start()
-    assert out["paper_acc_id"] == 5828025
+    assert out["paper_acc_id"] == 5830191
     assert set(out["recovery"]) >= {"matched", "ambiguous"}
     assert rt.started and rt.execution.ready
     assert sum(out["backfill"].values()) > 0
     bars = env.store.query(type="bar", subject="NVDA", limit=1000)
     assert bars and all(b.payload["completed"] for b in bars)
-    assert any("5828025" in m for m in rt.notifier.sent)
+    assert any("5830191" in m for m in rt.notifier.sent)
 
 
 def test_restart_recovers_before_any_submission(env):
@@ -1074,3 +1074,12 @@ def test_build_live_wires_the_configured_rate_limits(tmp_path, monkeypatch):
     assert limiter._limits["quote"][0] == int(cfg.get("broker.rate_limits.quote_calls_per_30s"))
     assert limiter._limits["order"][0] == int(cfg.get("broker.rate_limits.order_calls_per_30s"))
     assert captured["backoff"] == cfg.get("broker.reconnect_backoff_seconds")
+
+
+def test_arrangement_is_opt_in_and_owns_discovery_when_enabled(env):
+    assert env.runtime.arrangement is None and env.runtime.sensorboard is None
+    rt = make_runtime(env, config=config_with(
+        universe__tickers=TICKERS, arrangement__enabled=True))
+    assert rt.arrangement is not None and rt.sensorboard is not None
+    assert rt.maybe_discover(now=env.clock(),
+                             snapshot=rt.portfolio.snapshot()) is None

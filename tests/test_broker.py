@@ -3,6 +3,7 @@ order through BrokerSession (same code path the live probe uses)."""
 
 import importlib.util
 import json
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -410,14 +411,106 @@ def test_allowed_account_lock_refuses_any_other_book_before_any_call():
     assert mcp.calls == []
 
 
+def test_try_acquire_never_waits_and_soft_read_reports_no_quota():
+    rl = RateLimiter({"quote": (1, 100.0)})
+    assert rl.try_acquire("quote") is True
+    assert rl.try_acquire("quote") is False  # no sleep, no extra slot
+    fake = FakeBroker()
+    session = BrokerSession(fake, rate_limiter=RateLimiter({"quote": (1, 100.0)}),
+                            sleep=lambda _: pytest.fail("soft read must not sleep"))
+    session.connect()
+    assert session.try_get_index_snapshots(["SPX"]) == []
+    with pytest.raises(RateLimitError):
+        session.try_get_index_snapshots(["SPX"])
+    fake.drop_connection()
+    with pytest.raises(NotConnectedError):
+        session.try_search_economic_calendar("CPI")
+    assert not fake.is_connected()  # no supervised reconnect on the soft path
+
+
+def test_soft_read_penalizes_a_real_broker_rate_limit():
+    class Flaky(FakeBroker):
+        def search_economic_calendar(self, *a, **kw):
+            raise RateLimitError("quota spent")
+
+    rl = RateLimiter({"quote": (5, 100.0)})
+    session = BrokerSession(Flaky(), rate_limiter=rl, sleep=lambda _: None)
+    session.connect()
+    with pytest.raises(RateLimitError):
+        session.try_search_economic_calendar("CPI")
+    assert rl._penalty["quote"] < 1.0  # -11 cools the shared bucket
+    assert rl._cooldown_until <= time.monotonic() + 5.1  # but not the full 30s
+
+
+def test_index_snapshot_mapping_uses_dotted_codes_and_fails_closed():
+    snapshots = {"ret_code": 0, "data": {"snapshot_list": [
+        {"code": "US..SPX", "update_time": 1763742600000, "last_price": 6800.0,
+         "prev_close_price": 6750.0, "open_price": 6760.0, "high_price": 6810.0,
+         "low_price": 6740.0, "volume": 123.0, "amplitude": 1.04,
+         "close_price_20day": 6700.0, "close_price_60day": 6600.0,
+         "highest52weeks_price": 6900.0, "lowest52weeks_price": 5100.0,
+         "index_raise_count": 320, "index_fall_count": 150, "index_equal_count": 10},
+        {"code": "US..VIX", "last_price": 16.0},  # no timestamp -> dropped
+    ]}}
+    mcp = StubMCP({**{"sim_trade_account_list": _accounts()},
+                   "quote_market_snapshot": snapshots})
+    client = MoomooMCPClient(mcp, acc_id=PIN, market_id=100)
+    rows = client.get_index_snapshots(["SPX", "VIX"])
+    assert [r.ticker for r in rows] == ["SPX"]
+    spx = rows[0]
+    assert mcp.calls[-1] == ("quote_market_snapshot",
+                             {"code_list": ["US..SPX", "US..VIX"]})
+    assert spx.change_pct == pytest.approx(0.7407, abs=1e-3)
+    assert spx.ma_pct[20] == pytest.approx(1.4925, abs=1e-3)
+    assert spx.raise_count == 320 and spx.fall_count == 150
+    assert spx.timestamp == datetime.fromtimestamp(1763742600, tz=UTC)
+
+
+def test_calendar_search_maps_rows_and_returns_pagination():
+    body = {"ret_code": 0, "pagination": {"has_more": True, "next_key": "30"},
+            "data": [
+        {"unique_id": "evt-1", "event_text": "<em>US</em> CPI",
+         "country": "United States", "star": "2", "event_time": 1763735400,
+         "previous": "3.2", "predictive": "3.0", "announce": "3.1", "unit": "%"},
+        {"unique_id": "evt-2", "event_text": "US CPI Core",
+         "country": "United States", "star": 3, "event_time": 1763735460,
+         "previous": 0, "predictive": 0.1, "announce": 0, "unit": "%"},
+        {"event_text": "no timestamp", "country": "United States"},
+    ]}
+    mcp = StubMCP({**{"sim_trade_account_list": _accounts()},
+                   "quote_economic_calendar_search": body})
+    client = MoomooMCPClient(mcp, acc_id=PIN, market_id=100)
+    rows, next_key = client.search_economic_calendar("CPI", next_key="page1")
+    assert mcp.calls[-1] == ("quote_economic_calendar_search",
+                             {"keyword": "CPI", "search_type": 1, "limit": 30,
+                              "next_key": "page1"})
+    assert next_key == "30"
+    assert len(rows) == 2
+    assert rows[0].name == "US CPI" and rows[0].actual == "3.1"
+    assert rows[0].consensus == "3.0" and rows[0].importance == 2
+    assert rows[0].event_time == datetime.fromtimestamp(1763735400, tz=UTC)
+    # a numeric zero is a real print, not a missing one
+    assert rows[1].actual == "0" and rows[1].previous == "0"
+
+
+def test_calendar_search_treats_minus_one_as_last_page():
+    body = {"ret_code": 0, "pagination": {"has_more": False, "next_key": "-1"},
+            "data": [{"event_text": "Core PCE", "country": "United States",
+                      "star": 3, "event_time": 1763735400}]}
+    client = MoomooMCPClient(StubMCP({"quote_economic_calendar_search": body}),
+                             acc_id=PIN, market_id=100)
+    rows, next_key = client.search_economic_calendar("PCE")
+    assert len(rows) == 1 and next_key is None
+
+
 def test_build_transport_always_locks_to_the_allowed_account():
     from moomoo_bot.broker import build_transport
     from moomoo_bot.broker.moomoo_mcp import ALLOWED_ACCOUNT_ID
     config = {"broker.mcp_url": "https://example.invalid/mcp",
-              "broker.paper_acc_id": "5830191", "broker.market_id": 100,
-              "broker.allowed_acc_id": "5830191"}
+              "broker.paper_acc_id": "5828025", "broker.market_id": 100,
+              "broker.allowed_acc_id": "5828025"}
     client = build_transport(config, {"qoder_cloud.api_key": "token"})
-    assert ALLOWED_ACCOUNT_ID == "5828025"
+    assert ALLOWED_ACCOUNT_ID == "5830191"
     assert client.allowed_acc_id == ALLOWED_ACCOUNT_ID
     with pytest.raises(BrokerError, match="not the allowed account"):
         client.connect()
@@ -748,3 +841,18 @@ def test_probe_cleanup_notes_unresolvable_order():
                            "ticker": "NVDA"}], {}, "probe-test", notes)
     assert len(notes) == 1 and "unresolved" in notes[0]
     assert fake.get_positions() == []
+
+def test_sensor_row_reads_the_20_session_range():
+    client = _client({})
+    values = [10, 190000, 3000000000, 120, -150, 220, 480,
+              1234, 50000, 2600, 8300, 190000, 25000]
+    row = client._sensor_row({
+        "code": "US.AAPL", "stock_type": "STOCK",
+        "results": [{"res": {"ival": value}} for value in values]})
+    assert row.ticker == "AAPL"
+    assert row.range_pct == pytest.approx(25.0)
+    assert row.amplitude_1d_pct == pytest.approx(1.234)
+    assert row.ma20 == pytest.approx(190.0)
+    assert client._sensor_row({"code": "US.SONN", "stock_type": "BOND",
+                               "results": []}) is None
+    assert client._sensor_row({"code": "US.UNK", "results": []}) is None

@@ -9,6 +9,8 @@ Task names are `interpret` and, once only, `repair`. Interpret exactly the suppl
 
 Return only JSON with: `relevant` (prefer a continuous number in `[0,1]`; the schema and native validator also accept legacy booleans), `sentiment` (`bullish|bearish|neutral`), `category` (`earnings|guidance|product|macro|legal|personnel|commentary|other`), `thesis_impact` (`supports|contradicts|no_effect`), `importance` in `[0,1]`, `supporting_evidence` (quoted spans copied from the article), `uncertainty` in `[0,1]`, `abstain` (boolean), and `reasoning_summary`. Optionally include `event_time` as an ISO-8601 UTC string (for example, `2026-11-17T14:30:00Z`) or null. Omit it or use null when the text does not establish a timezone-aware event/published time; never substitute system receipt or interpretation time. Do not output `ticker`, source IDs, or other application-owned fields.
 
+`macro_context` may accompany the context: index/VIX levels plus recent and upcoming US economic-calendar prints. Treat it only as application-supplied backdrop for calibrating tone and importance. It is not evidence — never quote or cite it, never copy its numbers into `supporting_evidence`, and never infer ticker-specific facts from it. An event with an empty `actual` is scheduled or awaiting its print, not zero. It must not appear in the returned JSON.
+
 Category definitions (choose exactly one; definitions take precedence over keywords):
 - earnings: the company's reported results — revenue, EPS, margins, actuals vs consensus.
 e.g. "NVDA Q3 revenue beats"; "AMD posts record datacenter sales".

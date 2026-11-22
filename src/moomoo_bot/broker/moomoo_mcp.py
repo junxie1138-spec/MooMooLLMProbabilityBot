@@ -11,7 +11,9 @@ the replacement for the OpenD daemon transport: no local gateway, no socket.
 
 from __future__ import annotations
 
+import html
 import logging
+import re
 from datetime import date, datetime, timedelta
 
 from ..calendar import REGULAR_CLOSE, REGULAR_OPEN, SessionInfo
@@ -21,10 +23,13 @@ from .types import (
     AccountInfo,
     Bar,
     BrokerError,
+    EconomicEvent,
+    IndexSnapshot,
     InstrumentInfo,
     OrderBook,
     OrderRequest,
     OrderStatus,
+    PlateInfo,
     Position,
     Quote,
     RateLimitError,
@@ -61,6 +66,20 @@ def _us_code(ticker: str) -> str:
 
 def _plain_ticker(code: str) -> str:
     return code.split(".", 1)[1] if "." in code else code
+
+
+def _index_code(ticker: str) -> str:
+    """US indices use a leading dot (`US..SPX`); plain `US.SPX` is invalid."""
+    return ticker if ticker.startswith("US.") else f"US..{ticker.lstrip('.')}"
+
+
+def _index_ticker(code: str) -> str:
+    return _plain_ticker(code).lstrip(".").upper()
+
+
+def _text(value) -> str:
+    """Calendar prints may be numeric; 0 is a print, not a missing value."""
+    return "" if value is None else str(value)
 
 
 def _qty_str(value: float) -> str:
@@ -122,10 +141,57 @@ def _instrument_type(row: dict) -> str:
     return "unknown"
 
 
+def _snapshot_from_row(row: dict) -> IndexSnapshot | None:
+    """Index and ETF snapshot rows share this shape (verified live for indices;
+    the ETF path uses `quote_market_snapshot` with a plain US code)."""
+    code = str(row.get("code") or "")
+    ts_ms = _opt_num(row.get("update_time")) or _opt_num(row.get("data_time"))
+    price = _opt_num(row.get("last_price"))
+    if not code or not ts_ms or price is None:
+        return None
+    prev = _opt_num(row.get("prev_close_price"))
+    ma_pct: dict[int, float] = {}
+    for n in (5, 10, 20, 60, 120, 250):
+        close = _opt_num(row.get(f"close_price_{n}day"))
+        if close:
+            ma_pct[n] = (price / close - 1.0) * 100.0
+
+    def change_n(n: int) -> float | None:
+        direct = _opt_num(_pick(row, f"change_rate_{n}day", f"change_rate_{n}d",
+                                f"change_{n}day"))
+        if direct is not None:
+            return direct
+        close = _opt_num(row.get(f"close_price_{n}day"))
+        return (price / close - 1.0) * 100.0 if close and close > 0 else None
+
+    return IndexSnapshot(
+        ticker=_index_ticker(code),
+        last_price=price,
+        timestamp=datetime.fromtimestamp(ts_ms / 1000.0, tz=UTC),
+        prev_close=prev,
+        open_price=_opt_num(row.get("open_price")),
+        high=_opt_num(row.get("high_price")),
+        low=_opt_num(row.get("low_price")),
+        volume=_num(row.get("volume")),
+        change_pct=((price / prev - 1.0) * 100.0
+                    if prev and prev > 0 else None),
+        amplitude_pct=_opt_num(row.get("amplitude")),
+        ma_pct=ma_pct,
+        high_52w=_opt_num(row.get("highest52weeks_price")),
+        low_52w=_opt_num(row.get("lowest52weeks_price")),
+        raise_count=int(_num(row.get("index_raise_count"))),
+        fall_count=int(_num(row.get("index_fall_count"))),
+        equal_count=int(_num(row.get("index_equal_count"))),
+        change_5d_pct=change_n(5),
+        change_20d_pct=change_n(20),
+        change_60d_pct=change_n(60),
+    )
+
+
 # The only account the live bot may trade, enforced in code so a config edit to
 # any other account id on the login (contest book, other markets) cannot
 # connect. Generic paper books share one title, so the lock is by id.
-ALLOWED_ACCOUNT_ID = "5828025"  # "US Margin Account [Paper Trading]"
+ALLOWED_ACCOUNT_ID = "5830191"  # "Moomoo x Qoder AI Paper Trading Agent Challenge"
 
 
 class MoomooMCPClient:
@@ -146,7 +212,8 @@ class MoomooMCPClient:
                 f"{self.allowed_acc_id} — refusing to trade")
         return self.acc_id
 
-    def _call(self, tool: str, args: dict | None = None) -> dict:
+    def _body(self, tool: str, args: dict | None = None) -> dict:
+        """Validated top-level response; pagination keys live beside `data`."""
         body = self._mcp.call(tool, args or {})
         ret = body.get("ret_code")
         if ret not in (None, 0):
@@ -156,7 +223,10 @@ class MoomooMCPClient:
             raise BrokerError(message)
         if body.get("s") not in (None, "ok"):
             raise BrokerError(f"{tool}: status={body.get('s')}")
-        return body.get("data") or {}
+        return body
+
+    def _call(self, tool: str, args: dict | None = None) -> dict:
+        return self._body(tool, args).get("data") or {}
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -272,6 +342,77 @@ class MoomooMCPClient:
             ))
         return out
 
+    def get_index_snapshots(self, tickers: list[str]) -> list[IndexSnapshot]:
+        """Macro backdrop (SPX/VIX). Rows without an exchange timestamp or a
+        last price are dropped: a fabricated index level is worse than none."""
+        if not tickers:
+            return []
+        data = self._call("quote_market_snapshot",
+                          {"code_list": [_index_code(t) for t in tickers]})
+        out: list[IndexSnapshot] = []
+        for row in data.get("snapshot_list") or []:
+            snap = _snapshot_from_row(row)
+            if snap is not None:
+                out.append(snap)
+        return out
+
+    def market_snapshot_batch(self, tickers: list[str]) -> list[IndexSnapshot]:
+        """ETF/stock snapshots for the macro axes and sector-ETF cross-check.
+        Same 400-code batch as the index path, plain US codes instead of `US..`."""
+        out: list[IndexSnapshot] = []
+        codes = list(dict.fromkeys(tickers))
+        for start in range(0, len(codes), 400):
+            data = self._call("quote_market_snapshot",
+                              {"code_list": [_us_code(t) for t in codes[start:start + 400]]})
+            for row in data.get("snapshot_list") or []:
+                snap = _snapshot_from_row(row)
+                if snap is not None:
+                    out.append(snap)
+        return out
+
+    def search_economic_calendar(self, keyword: str, *, search_type: int = 1,
+                                 limit: int = 30, next_key: str = "",
+                                 ) -> tuple[list[EconomicEvent], str | None]:
+        """Keyword search of the economic calendar, pages via pagination.next_key.
+
+        search_type 1 is ECONOMIC_DATA: actual/consensus prints. Type 3 returns
+        calendar prose events with no prints. The backend has no date-range
+        parameter and returns ascending events; callers filter country/window.
+        """
+        args: dict = {"keyword": keyword, "search_type": int(search_type),
+                      "limit": int(limit)}
+        if next_key:
+            args["next_key"] = next_key
+        body = self._body("quote_economic_calendar_search", args)
+        rows = body.get("data") or []
+        if isinstance(rows, dict):
+            rows = rows.get("events") or []
+        out: list[EconomicEvent] = []
+        for row in rows if isinstance(rows, list) else []:
+            ts = _opt_num(row.get("event_time"))
+            if not ts:
+                continue
+            if ts > 1e11:  # milliseconds
+                ts /= 1000.0
+            name = html.unescape(re.sub(r"<[^>]+>", "", str(row.get("event_text") or "")))
+            name = re.sub(r"\s+", " ", name).strip()[:120]
+            if not name:
+                continue
+            out.append(EconomicEvent(
+                event_id=str(row.get("unique_id") or f"{name}|{int(ts)}"),
+                name=name,
+                country=str(row.get("country") or ""),
+                importance=int(_num(row.get("star"))),
+                event_time=datetime.fromtimestamp(ts, tz=UTC),
+                previous=_text(row.get("previous")),
+                consensus=_text(row.get("predictive")),
+                actual=_text(row.get("announce")),
+                unit=_text(row.get("unit")),
+            ))
+        pagination = body.get("pagination") or {}
+        key = pagination.get("next_key")
+        return out, (str(key) if key not in (None, "", "-1") else None)
+
     # -- universe discovery ------------------------------------------------------
 
     TURNOVER_DAYS = 5
@@ -286,6 +427,8 @@ class MoomooMCPClient:
         Cumulative fields are WINDOW TOTALS on this backend (`period_average`
         is ignored — verified live 2026-11-18): dollar volume is a 5-session
         sum, range is the 20-session high-low range. Both are converted here.
+        §8.11: the screen is not stock-only, so rows are admitted by allowlist
+        (`STOCK`/`ETF`); bonds, preferreds, warrants and units are dropped.
         """
         args = {
             "screen_queries": [
@@ -328,6 +471,10 @@ class MoomooMCPClient:
             ticker = _plain_ticker(str(_pick(row, "code", "symbol", "stock_symbol") or ""))
             if not ticker:
                 continue
+            stock_type = str(_pick(row, "stock_type", "security_type", "type")
+                             or "").upper()
+            if stock_type not in self._EQUITY_TYPES:
+                continue
             values = [_screen_value(result) for result in row.get("results") or []]
             values += [None] * (5 - len(values))
             out.append(ScreenRow(
@@ -336,8 +483,150 @@ class MoomooMCPClient:
                 market_cap=_scaled(values[2]),
                 turnover_usd=_scaled(values[3], 1000.0 * self.TURNOVER_DAYS),
                 range_pct=_scaled(values[4]),
+                stock_type=stock_type,
             ))
         return out
+
+    # -- sensorboard (PRD Universe Arrangement §8, §11.3) -------------------------
+
+    # §8.11: allowlist, not blocklist — a missing type must not inflate breadth
+    _EQUITY_TYPES = frozenset({"STOCK", "ETF"})
+    SENSOR_RETRIEVE = 13
+
+    def screen_market_factors_page(self, *, min_price: float, min_market_cap: float,
+                                   limit: int = 300, next_key: str = "",
+                                   ) -> tuple[list[ScreenRow], str, bool]:
+        """One page of the market-wide §8.6 sensor pass.
+
+        Cumulative fields are window totals on this backend (verified live
+        2026-11-18): `3105` is divided by 5 for average daily dollar volume and
+        `3106` days 5 is a 5-session turnover-rate total. Pagination is the
+        screen's own opaque cursor; BrokerSession owns the rate-limited loop.
+        """
+        retrieve = [
+            {"basic_property": {"name": 1101}},
+            {"simple_property": {"name": 2201}},
+            {"simple_property": {"name": 2301}},
+            {"cumulative_property": {"name": 3102, "days": 1, "period_average": True}},
+            {"cumulative_property": {"name": 3102, "days": 5, "period_average": True}},
+            {"cumulative_property": {"name": 3102, "days": 20, "period_average": True}},
+            {"cumulative_property": {"name": 3102, "days": 60, "period_average": True}},
+            {"cumulative_property": {"name": 3103, "days": 1, "period_average": True}},
+            {"cumulative_property": {"name": 3105, "days": 5, "period_average": True}},
+            {"cumulative_property": {"name": 3106, "days": 1, "period_average": True}},
+            {"cumulative_property": {"name": 3106, "days": 5, "period_average": True}},
+            {"indicator_property": {"name": 11, "period": 11, "indicator_params": [20]}},
+            {"cumulative_property": {"name": 3103, "days": self.RANGE_DAYS,
+                                     "period_average": True}},
+        ]
+        queries = [
+            {"simple_field_query": {"simple_field": 1, "screen_value_list": [2]}},
+            {"simple_property_query": {
+                "property": {"name": 2201},
+                "lower": {"value": int(min_price * 1000), "includes": True}}},
+            {"simple_property_query": {
+                "property": {"name": 2301},
+                "lower": {"value": int(min_market_cap * 1000), "includes": True}}},
+        ]
+        args = {"screen_queries": queries, "retrieve_queries": retrieve,
+                "limit": max(1, min(int(limit), 300))}
+        if next_key:
+            args["next_key"] = next_key
+        body = self._body("quote_stock_screen", args)
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        rows = data.get("items") or data.get("stock_list") or data.get("list") or []
+        out: list[ScreenRow] = []
+        for row in rows:
+            parsed = self._sensor_row(row)
+            if parsed is not None:
+                out.append(parsed)
+        pagination = (body.get("pagination")
+                      or (data.get("pagination") if isinstance(data, dict) else None)
+                      or {})
+        return (out, str(pagination.get("next_key") or ""),
+                bool(pagination.get("has_more")))
+
+    def _sensor_row(self, row: dict) -> ScreenRow | None:
+        ticker = _plain_ticker(str(_pick(row, "code", "symbol", "stock_symbol") or ""))
+        if not ticker:
+            return None
+        stock_type = str(_pick(row, "stock_type", "security_type", "type") or "").upper()
+        if stock_type not in self._EQUITY_TYPES:
+            return None
+        values = [_screen_value(result) for result in row.get("results") or []]
+        values += [None] * (self.SENSOR_RETRIEVE - len(values))
+        return ScreenRow(
+            ticker=ticker,
+            price=_scaled(values[1]),
+            market_cap=_scaled(values[2]),
+            change_1d_pct=_scaled(values[3]),
+            change_5d_pct=_scaled(values[4]),
+            change_20d_pct=_scaled(values[5]),
+            change_60d_pct=_scaled(values[6]),
+            amplitude_1d_pct=_scaled(values[7]),
+            turnover_usd=_scaled(values[8], 1000.0 * 5),
+            turnover_rate_1d=_scaled(values[9]),
+            turnover_rate_5d=_scaled(values[10]),
+            ma20=_scaled(values[11]),
+            range_pct=_scaled(values[12]),
+            stock_type=stock_type,
+        )
+
+    def list_industry_plates(self, *, market: str = "US",
+                             plate_class: str = "INDUSTRY") -> list[PlateInfo]:
+        """Weekly registry. The backend returns string plate ids (`LIST2015`),
+        never numeric ids — do not build a numeric `plate_query` on this."""
+        data = self._call("quote_plate_list", {
+            "market": str(market).upper(), "plate_class": str(plate_class).upper()})
+        rows = data.get("plate_list") if isinstance(data, dict) else data
+        if isinstance(data, dict) and isinstance(data.get("plates"), list):
+            rows = data["plates"]
+        out: list[PlateInfo] = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            code = str(_pick(row, "code", "plate_code") or "")
+            plate_id = str(_pick(row, "plate_id", "id") or "")
+            name = str(_pick(row, "name", "plate_name", "display_name") or "")
+            if not code and plate_id:
+                code = f"{str(market).upper()}.{plate_id}"
+            if not code or not name:
+                continue
+            out.append(PlateInfo(code=code, plate_id=plate_id, name=name))
+        return out
+
+    def get_plate_members(self, plate_code: str, *, limit: int = 1000,
+                          max_pages: int = 20) -> list[str]:
+        """Membership only (`code`, `stock_type`), paginated by opaque cursor.
+        Metrics come from the daily screen pass, never from this call."""
+        out: dict[str, None] = {}
+        next_key = ""
+        pages = 0
+        while pages < max(1, int(max_pages)):
+            args = {"plate_code": plate_code, "limit": max(1, min(int(limit), 1000))}
+            if next_key:
+                args["next_key"] = next_key
+            body = self._body("quote_plate_stock", args)
+            data = body.get("data") if isinstance(body.get("data"), dict) else body
+            rows = data.get("stock_list") or data.get("items") or data.get("list") or []
+            pages += 1
+            before = len(out)
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                ticker = _plain_ticker(str(_pick(row, "code", "stock_code") or ""))
+                stock_type = str(_pick(row, "stock_type", "security_type")
+                                 or "").upper()
+                if not ticker or stock_type not in self._EQUITY_TYPES:
+                    continue
+                out.setdefault(ticker, None)
+            pagination = (body.get("pagination")
+                          or (data.get("pagination") if isinstance(data, dict) else None)
+                          or {})
+            next_key = str(pagination.get("next_key") or "")
+            if not pagination.get("has_more") or not next_key or len(out) == before:
+                break
+        return list(out)
 
     # -- intraday bars (plan P1) --------------------------------------------------
 

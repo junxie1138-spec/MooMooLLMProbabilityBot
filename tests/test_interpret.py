@@ -123,6 +123,20 @@ def test_keepalive_runs_before_every_attempt():
     assert len(transport.calls) == 2
 
 
+def test_macro_backdrop_is_attached_only_when_available(env):
+    store, config, laya, transport, worker, _ = env
+    rec = add_item(store, laya)
+    worker.interpret_item(rec)
+    assert "macro_context" not in transport.calls[-1]["context"]
+    worker._macro_context = lambda: {"summary": "SPX +1% (not evidence)"}
+    worker.interpret_item(rec)
+    assert transport.calls[-1]["context"]["macro_context"]["summary"] == \
+        "SPX +1% (not evidence)"
+    worker._macro_context = lambda: None
+    worker.interpret_item(rec)
+    assert "macro_context" not in transport.calls[-1]["context"]
+
+
 def test_unadmitted_item_never_interpreted(env):
     store, config, laya, transport, worker, _ = env
     # entity match but no keyword and low-reliability source -> gate failure

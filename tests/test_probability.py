@@ -30,6 +30,7 @@ def row(ticker, basket, rank, percentile, *, eligible=True, blocked=False, persi
 
 def test_probability_candidates_keep_leaderboard_screen_and_total_cap():
     cfg = config_with(
+        probability__candidates__allocation_mode="legacy",
         probability__candidates__top_n=2,
         probability__candidates__max_forecasts_per_bar=3,
         probability__candidates__basket_priority=["high_vol", "broad_etf"],

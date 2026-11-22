@@ -16,13 +16,17 @@ from .types import (
     AccountInfo,
     Bar,
     BrokerError,
+    EconomicEvent,
+    IndexSnapshot,
     InstrumentInfo,
     NotConnectedError,
     OrderBook,
     OrderRequest,
     OrderStatus,
+    PlateInfo,
     Position,
     Quote,
+    ScreenRow,
 )
 
 
@@ -63,6 +67,14 @@ class FakeBroker:
         self.spread_bps = spread_bps
         self.kline_fails = False
         self.order_book_fails = False
+        self.index_fails = False
+        self.calendar_fails = False
+        self._index_snapshots: dict[str, IndexSnapshot] = {}
+        self._calendar_events: list[EconomicEvent] = []
+        self._screen_rows: list[ScreenRow] = []
+        self._plates: list[PlateInfo] = []
+        self._plate_members: dict[str, list[str]] = {}
+        self.screen_fails = False
         self._now = now or now_utc
 
     # -- lifecycle -----------------------------------------------------------
@@ -127,6 +139,73 @@ class FakeBroker:
                 timestamp=now_utc(),
             ))
         return out
+
+    # -- macro backdrop ----------------------------------------------------------
+
+    @staticmethod
+    def _index_key(ticker: str) -> str:
+        return ticker.split(".")[-1].upper()
+
+    def set_index_snapshot(self, snapshot: IndexSnapshot) -> None:
+        self._index_snapshots[self._index_key(snapshot.ticker)] = snapshot
+
+    def get_index_snapshots(self, tickers: list[str]) -> list[IndexSnapshot]:
+        self._require_up()
+        if self.index_fails:
+            raise BrokerError("index snapshot unavailable")
+        out = []
+        for ticker in tickers:
+            snap = self._index_snapshots.get(self._index_key(ticker))
+            if snap is not None:
+                out.append(snap)
+        return out
+
+    def market_snapshot_batch(self, tickers: list[str]) -> list[IndexSnapshot]:
+        return self.get_index_snapshots(tickers)
+
+    # -- sensorboard --------------------------------------------------------------
+
+    def set_screen_rows(self, rows: list[ScreenRow]) -> None:
+        self._screen_rows = list(rows)
+
+    def set_industry_plates(self, plates: list[PlateInfo],
+                            members: dict[str, list[str]]) -> None:
+        self._plates = list(plates)
+        self._plate_members = {code: list(names) for code, names in members.items()}
+
+    def screen_market_factors_page(self, *, min_price: float, min_market_cap: float,
+                                   limit: int = 300, next_key: str = "",
+                                   ) -> tuple[list[ScreenRow], str, bool]:
+        self._require_up()
+        if self.screen_fails:
+            raise BrokerError("stock screen unavailable")
+        return list(self._screen_rows), "", False
+
+    def list_industry_plates(self, *, market: str = "US",
+                             plate_class: str = "INDUSTRY") -> list[PlateInfo]:
+        self._require_up()
+        return list(self._plates)
+
+    def get_plate_members(self, plate_code: str, *, limit: int = 1000,
+                          max_pages: int = 20) -> list[str]:
+        self._require_up()
+        return list(self._plate_members.get(plate_code, []))
+
+    def set_calendar_events(self, events: list[EconomicEvent]) -> None:
+        self._calendar_events = sorted(events, key=lambda e: e.event_time)
+
+    def search_economic_calendar(self, keyword: str, *, search_type: int = 1,
+                                 limit: int = 30, next_key: str = "",
+                                 ) -> tuple[list[EconomicEvent], str | None]:
+        self._require_up()
+        if self.calendar_fails:
+            raise BrokerError("economic calendar unavailable")
+        needle = keyword.lower()
+        rows = [e for e in self._calendar_events if needle in e.name.lower()]
+        start = int(next_key or 0)
+        page = rows[start:start + max(1, int(limit))]
+        nxt = start + len(page)
+        return page, (str(nxt) if nxt < len(rows) else None)
 
     # -- intraday bars (plan P1) ---------------------------------------------------
 

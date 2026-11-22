@@ -53,6 +53,18 @@ def test_bool_does_not_normalize_to_a_number():
     assert screen_hash(**SCREEN) != screen_hash(**{**SCREEN, "include_held": 1})
 
 
+def test_universe_policy_is_the_scope_and_membership_is_not():
+    policy = {"provider": "arrangement", "quota_version": 1,
+              "baskets": ["broad_etf", "low_vol", "high_vol", "leveraged", "sector_etf"],
+              "etf_whitelist_version": 1}
+    with pytest.raises(TypeError):
+        screen_hash(**SCREEN, universe_policy=policy)  # both inputs is ambiguous
+    base = {key: value for key, value in SCREEN.items() if key != "baskets"}
+    a = screen_hash(**base, universe_policy=policy)
+    assert a == screen_hash(**base, universe_policy=dict(policy))
+    assert a != screen_hash(**base, universe_policy={**policy, "quota_version": 2})
+
+
 def test_hashes_are_stable_and_sensitive():
     assert geometry_hash(**GEOMETRY) == geometry_hash(**GEOMETRY)
     assert geometry_hash(**GEOMETRY) != geometry_hash(**{**GEOMETRY, "sl_bp": 140.0})

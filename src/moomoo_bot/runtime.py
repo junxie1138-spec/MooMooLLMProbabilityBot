@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from .bars import BarRecorder
+from .arrangement import ArrangementService, apply_universe
 from .baskets import BasketManager, resolve_baskets_path
 from .broker import BrokerError, BrokerSession, build_transport
 from .broker.rate_limit import rate_limiter_from_config
@@ -54,6 +55,7 @@ from .features import FeatureEngine, IntradayFeatures
 from .feeds import FeedRunner, build_connectors, default_http_get
 from .interpret import BudgetLedger, InterpretationWorker, QcaClient, UnconfiguredTransport
 from .laya import Laya
+from .macro_context import MacroContextService
 from .measurement import VirtualBook, generate_digest, render_digest
 from .operator import ControlState, OperatorControls, TelegramNotifier, TelegramTransport
 from .orchestrator import EntryPipeline, Orchestrator
@@ -65,7 +67,9 @@ from .qca_transport import QcaTransport
 from .ranking import Leaderboard
 from .risk import RiskEngine
 from .scoring.news import NewsVelocity
+from .sensorboard.service import SensorBoardService
 from .store.store import EvidenceStore
+from .stories import StoryLayer
 from .triggers import TriggerEngine
 from .validation import ProposalValidator
 
@@ -218,6 +222,21 @@ class Runtime:
                                client=self.client, trigger_engine=self.triggers,
                                now=now, alert=self._alert)
         self.laya = laya or Laya(cfg, tickers=lambda: self.tickers)
+        # §10 arrangement is opt-in: disabled means no screen pass, no LLM calls
+        # and discovery keeps sole ownership of membership (§18 sign-off pending).
+        self.sensorboard: SensorBoardService | None = None
+        self.arrangement: ArrangementService | None = None
+        if bool(cfg.get("arrangement.enabled", False)):
+            stories = StoryLayer(store, cfg, laya=self.laya)
+            self.sensorboard = SensorBoardService(session, store, cfg, self.baskets,
+                                                  stories=stories, now=now)
+            self.arrangement = ArrangementService(
+                boards=self.sensorboard, store=store, config=cfg, client=self.client,
+                calendar=self.calendar,
+                apply_membership=lambda universe, labels: apply_universe(
+                    self.baskets.path, self.baskets.current().values, universe, labels),
+                values_source=lambda: self.baskets.current().values,
+                now=now)
         self.news = NewsVelocity(store, cfg, now=now, risk_sink=self.risk)
         self.features = IntradayFeatures(cfg, self.recorder, now=now)
         self.correlation = CorrelationEngine(store, cfg, self.baskets, self.recorder, now=now)
@@ -260,8 +279,11 @@ class Runtime:
                                     tickers=lambda: self.tickers) if connectors is None
             else connectors, now=now,
             max_item_age_seconds=float(cfg.get("feeds.max_item_age_seconds", 604800)))
+        self.macro = MacroContextService(session, store, cfg, calendar=self.calendar,
+                                         now=now)
         self.worker = InterpretationWorker(cfg, self.client, store, http_get=http_get,
-                                           now=now, laya=self.laya)
+                                           now=now, laya=self.laya,
+                                           macro_context=self.macro.prompt_context)
         self.daily = FeatureEngine(cfg, self.calendar, store, now=now)
 
         self.started = False
@@ -317,6 +339,40 @@ class Runtime:
         log.info("universe adopted: %s names (+%s)", len(desired), ",".join(added) or "none")
         return added
 
+    def maybe_arrange(self, *, now: datetime | None = None,
+                      snapshot: Any = None) -> dict[str, Any] | None:
+        """§10 cadence hook. Only the 09:05 freeze writes membership; every
+        other run stores its board/plan. Never raises into the tick."""
+        if self.arrangement is None:
+            return None
+        now = now or self._now()
+        held = ({p.ticker for p in snapshot.positions if p.quantity > 0}
+                if snapshot is not None else set())
+        result = self.arrangement.maybe_run(now=now, held=held)
+        if result and result.get("applied"):
+            # the file is already valid on disk; a reload failure here must not
+            # skip risk/exit paths this tick — current() retries the reload
+            try:
+                self.baskets.reload()
+                added = self._sync_universe()
+                result["universe_added"] = added
+                if added:
+                    try:
+                        self.recorder.backfill(added)
+                    except Exception as exc:
+                        log.warning("arrangement bar backfill failed: %s", exc)
+                self.notifier.notify(
+                    f"Arrangement applied for {result.get('session_date')} — "
+                    f"tracking {len(self.tickers)} names.", "control")
+            except Exception as exc:
+                log.warning("arrangement adoption after apply failed: %s", exc)
+                self._alert(f"Arrangement applied on disk but adoption failed "
+                            f"({exc}) — prior runtime universe kept for this tick.")
+        elif result and result.get("apply_error"):
+            self._alert(f"Arrangement {result.get('session_date')} not applied "
+                        f"({result['apply_error']}) — previous universe kept.")
+        return result
+
     def maybe_discover(self, *, now: datetime | None = None,
                        snapshot: Any = None) -> dict[str, Any] | None:
         """One screener call per trading day, before the first bar. Rewrites
@@ -329,6 +385,8 @@ class Runtime:
         cfg = self.config
         if self._screener is None or not bool(cfg.get("discovery.enabled", False)):
             return None
+        if self.arrangement is not None:
+            return None  # arrangement owns membership; two writers would fight (§11.8)
         now = now or self._now()
         et = to_et(now)
         day = et.date()
@@ -632,6 +690,9 @@ class Runtime:
         added = self._sync_universe()
         if added:
             report["universe_added"] = added
+        arrangement = self.maybe_arrange(now=now, snapshot=snapshot)
+        if arrangement is not None:
+            report["arrangement"] = arrangement
         discovery = self.maybe_discover(now=now, snapshot=snapshot)
         if discovery is not None:
             report["discovery"] = discovery
@@ -671,6 +732,10 @@ class Runtime:
         report["orders"] = self.execution.drain()
         self.execution.poll_orders()
         report["moo_exits"] = self.execution.submit_moo_exits()
+        # Backdrop refresh runs after every risk/exit/order path and is bounded
+        # to a few seconds of broker calls, so it cannot preempt a submission
+        # already made this tick. Interpretation picks it up on the next cycle.
+        report["macro_context"] = self.macro.maybe_refresh(now=now)
         report["digest"] = self.maybe_emit_digest(now=now)
         report["liveness_alert"] = self.controls.check_liveness()
         return report

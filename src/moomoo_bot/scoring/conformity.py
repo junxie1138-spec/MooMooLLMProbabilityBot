@@ -5,7 +5,8 @@ basket is hunting and exactly what disqualifies a broad-market ETF. The
 direction lives in the profile (`prefer: low|high|band`), so flipping a basket
 flips the meaning of the same feature value without touching this code.
 
-The leveraged basket is a stub: ceiling 0, never scored, never traded.
+A basket profile marked `stub: true` is never scored; a basket whose ceiling is
+0 is also blocked from entries upstream.
 """
 
 from __future__ import annotations

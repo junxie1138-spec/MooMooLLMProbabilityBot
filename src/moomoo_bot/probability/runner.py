@@ -22,6 +22,7 @@ from ..clock import now_utc, parse_utc, to_et
 from ..competition import CompetitionGuard
 from ..correlation import latest_clusters, look_through_weights
 from ..execution import ExecutionEngine
+from ..arrangement.policy import universe_policy_fingerprint
 from ..portfolio import PortfolioState
 from ..ranking import primary_basket
 from ..sizing import SizingContext
@@ -126,7 +127,7 @@ class ProbabilityRunner:
             basket_priority=list(cfg.get("probability.candidates.basket_priority", []) or []),
             leaderboard_weights=cfg.get("leaderboard.weights", {}) or {},
             eligibility=cfg.get("leaderboard.eligibility", {}) or {},
-            baskets=baskets.values.get("baskets", {}),
+            universe_policy=universe_policy_fingerprint(cfg, baskets),
             candidate_allocation=allocation_fingerprint(cfg))
 
     def _scope(self, geometry: Geometry, screen: str) -> FitScope:

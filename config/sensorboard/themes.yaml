@@ -1,0 +1,49 @@
+# ~32 configured themes (PRD §8.4): synthetic equal-weight indices over their
+# members, metadata for quotas and narrative only. Membership never enters the
+# ranking. `members` seed membership; unknown members are ignored until they
+# appear in the screen.
+themes:
+  ai_hardware: [NVDA, AMD, AVGO, MRVL, SMCI, DELL, ANET, VRT, MU, TSM]
+  memory: [MU, WDC, STX, SIMO, RMBS, MRVL, AMKR]
+  semis_equipment: [AMAT, LRCX, KLAC, ASML, TER, ONTO, CAMT, ACLS, MKSI, UCTT]
+  banks: [JPM, BAC, C, WFC, GS, MS, USB, PNC, TFC, FITB]
+  payments: [V, MA, AXP, PYPL, FIS, FI, GPN, SQ]
+  crypto: [COIN, MSTR, HOOD, IBIT, MARA, RIOT, CLSK]
+  mega_cap_tech: [AAPL, MSFT, GOOGL, AMZN, META, NVDA, AVGO, TSLA]
+  streaming_entertainment: [NFLX, DIS, WBD, PARA, ROKU, SPOT, LYV, SIRI]
+  biotech: [AMGN, GILD, VRTX, REGN, MRNA, BIIB, ALNY, SRPT, CRSP, NTLA]
+  managed_care: [UNH, ELV, CI, CVS, HUM, CNC, MOH, HIMS]
+  retail: [WMT, COST, TGT, HD, LOW, TJX, ROST, DG, DLTR, BBY]
+  restaurants: [MCD, SBUX, CMG, YUM, DRI, DPZ, QSR, WING]
+  machinery: [CAT, DE, PCAR, ETN, EMR, CMI, PWR, RRX, XYL]
+  renewable: [ENPH, FSLR, SEDG, NEE, PLUG, BE, RUN, ARRY]
+  cybersecurity: [CRWD, PANW, FTNT, ZS, OKTA, S, NET, CYBR, TENB]
+  observability: [DDOG, SNOW, MDB, ESTC, DT, GTLB, CFLT]
+  edge: [AVGO, MRVL, CRDO, ALAB, ANET, COHR, LITE, CIEN]
+  ecommerce: [AMZN, SHOP, ETSY, EBAY, W, CVNA, CHWY, BABA, JD, PDD]
+  ev: [TSLA, RIVN, LCID, NIO, XPEV, LI, GM, F]
+  airlines: [DAL, UAL, AAL, LUV, ALK, JBLU, SKYW, CPA]
+  defense: [LMT, RTX, NOC, GD, BA, LHX, HII, KTOS, AVAV]
+  homebuilders: [DHI, LEN, PHM, NVR, TOL, KBH, TMHC, GRBK]
+  gold_miners: [NEM, GOLD, AEM, KGC, AU, GFI, EGO, PAAS, AG]
+  oil_gas: [XOM, CVX, COP, EOG, OXY, SLB, MPC, PSX, VLO, DVN]
+  uranium: [CCJ, UEC, UUUU, NXE, DNN, LEU, OKLO, SMR]
+  solar: [FSLR, ENPH, SEDG, ARRY, RUN, CSIQ, JKS, NXT]
+  gaming: [DKNG, FLUT, PENN, CZR, MGM, WYNN, LVS, RBLX, TTWO, EA]
+  staples: [PG, KO, PEP, PM, MO, CL, KMB, GIS, K, HSY]
+  utilities: [NEE, DUK, SO, D, AEP, XEL, EXC, SRE, PEG, ED]
+  reits: [PLD, AMT, CCI, EQIX, SPG, O, PSA, WELL, VTR, AVB]
+  industrials: [CAT, DE, HON, GE, UNP, UPS, FDX, LMT, RTX, BA]
+  small_caps: [IWM, IJR, VB, VBR, VTWO, IWO]
+
+# Share-class families (PRD §10.3): two classes of one issuer are one exposure,
+# so a roster may hold at most one ticker per family. Names with a class suffix
+# that are missing here are caught by the validator's pattern fallback.
+share_classes:
+  - [GOOG, GOOGL]
+  - [BRK.A, BRK.B]
+  - [FOX, FOXA]
+  - [NWS, NWSA]
+  - [LEN, LEN.B]
+  - [HEI, HEI.A]
+  - [UHAL, UHAL.B]

@@ -33,43 +33,65 @@ baskets:
     label: Low-volatility large caps
     tickers:
     - AAPL
+    - ABBV
     - AMZN
-    - ASML
     - BRK.B
+    - CAT
     - COST
     - GOOG
     - GOOGL
+    - GS
+    - HD
+    - JNJ
+    - JPM
+    - KO
     - LLY
+    - MCD
     - META
+    - MRK
     - MSFT
+    - NEE
+    - PEP
+    - PG
     - SPCX
     - TSLA
-    - TSM
     - V
     - WMT
   high_vol:
     label: High-volatility growth / momentum
     tickers:
-    - AMAT
     - AMD
+    - AMAT
     - ANT
+    - ARM
+    - ASML
     - AVGO
-    - DELL
+    - COIN
+    - CRWD
+    - DDOG
     - GEV
     - INTC
+    - KLAC
+    - LRCX
     - MRVL
     - MU
+    - NET
     - NVDA
     - ORCL
     - PANW
     - PLTR
+    - SHOP
+    - SMCI
     - SNDK
+    - TSM
     - UNH
   leveraged:
-    label: Leveraged / inverse ETFs (disabled by ceiling 0.0)
+    label: Leveraged 3x index ETFs
     tickers:
-    - TQQQ
     - SOXL
+    - TECL
+    - TNA
+    - TQQQ
     - UPRO
 labels:
   SPY:
@@ -183,6 +205,39 @@ labels:
   MCD:
     sector: consumer_discretionary
     theme: restaurants
+  NEE:
+    sector: utilities
+    theme: renewable
+  AMAT:
+    sector: semiconductors
+    theme: equipment
+  ARM:
+    sector: semiconductors
+    theme: ai_hardware
+  CRWD:
+    sector: technology
+    theme: cybersecurity
+  DDOG:
+    sector: technology
+    theme: observability
+  KLAC:
+    sector: semiconductors
+    theme: equipment
+  LRCX:
+    sector: semiconductors
+    theme: equipment
+  NET:
+    sector: technology
+    theme: edge
+  SHOP:
+    sector: technology
+    theme: ecommerce
+  TECL:
+    sector: leveraged
+    theme: tech_3x
+  TNA:
+    sector: leveraged
+    theme: smallcap_3x
 etf_holdings:
   SPY:
     as_of: '2026-11-17'

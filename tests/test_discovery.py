@@ -93,15 +93,18 @@ class StubMCP:
         return self.body
 
 
-def _screener_item(symbol="US.AAPL"):
+def _screener_item(symbol="US.AAPL", stock_type="STOCK"):
     def node(kind, value):
         return {kind: {"res": {"result_type": 2, "ival": str(value)}}}
-    return {"code": symbol,
+    item = {"code": symbol,
             "results": [node("basic_property_result", 1101),
                         node("simple_property_result", 123450),
                         node("simple_property_result", 3_000_000_000_000),
                         node("cumulative_property_result", 25_000_000_000),
                         node("cumulative_property_result", 2100)]}
+    if stock_type is not None:
+        item["stock_type"] = stock_type
+    return item
 
 
 def test_screener_client_parses_the_openapi_envelope():
@@ -110,7 +113,7 @@ def test_screener_client_parses_the_openapi_envelope():
     rows = MoomooMCPClient(mcp, acc_id=1).screen_us_stocks(
         min_price=1.0, min_market_cap=500_000_000.0, min_turnover_usd=20_000_000.0)
     assert rows == [ScreenRow("AAPL", price=123.45, market_cap=3e9,
-                              turnover_usd=5e6, range_pct=2.1)]
+                              turnover_usd=5e6, range_pct=2.1, stock_type="STOCK")]
     name, args = mcp.calls[0]
     assert name == "quote_stock_screen"
     assert {"simple_field_query": {"simple_field": 1, "screen_value_list": [2]}} \
@@ -133,3 +136,16 @@ def test_screener_client_accepts_a_bare_payload():
         limit=900)
     assert [r.ticker for r in rows] == ["NVDA"]
     assert mcp.calls[0][1]["limit"] == 300
+
+
+def test_screener_client_admits_only_stock_and_etf():
+    items = [_screener_item("US.SONN", "BOND"),
+             _screener_item("US.PREFX", "PREFERRED"),
+             _screener_item("US.NOTYPE", None),
+             _screener_item("US.SPY", "ETF"),
+             _screener_item("US.AAPL")]
+    mcp = StubMCP({"ret_code": 0, "s": "ok", "data": {"items": items}})
+    rows = MoomooMCPClient(mcp, acc_id=1).screen_us_stocks(
+        min_price=1.0, min_market_cap=500_000_000.0, min_turnover_usd=20_000_000.0)
+    assert [(r.ticker, r.stock_type) for r in rows] == [
+        ("SPY", "ETF"), ("AAPL", "STOCK")]

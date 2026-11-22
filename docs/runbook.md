@@ -1,11 +1,11 @@
 # Operator runbook — MooMoo probability and legacy paper runtime
 
 Paper only. Every order goes to the single account pinned in
-`broker.paper_acc_id` — currently `5828025` ("US Margin Account [Paper
-Trading]", the normal US paper book; verified 2026-11-19 on the current login).
-The live transport refuses any other account id, including the `5830191`
-challenge book, because `ALLOWED_ACCOUNT_ID` in `broker/moomoo_mcp.py` is
-hard-coded. It uses Qoder's MooMoo MCP proxy, not a local OpenD gateway.
+`broker.paper_acc_id` — currently `5830191` ("Moomoo x Qoder AI Paper Trading
+Agent Challenge", the contest book; switched 2026-11-20). The live transport
+refuses any other account id, including the `5828025` normal paper book,
+because `ALLOWED_ACCOUNT_ID` in `broker/moomoo_mcp.py` is hard-coded. It uses
+Qoder's MooMoo MCP proxy, not a local OpenD gateway.
 Broker positions and fills are the authority. There is no real-money trading path.
 
 See the [README pipeline](../README.md#pipeline-flowchart) for the program flow

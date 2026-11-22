@@ -38,6 +38,32 @@ class ScreenRow:
     market_cap: float | None = None
     turnover_usd: float | None = None       # average daily dollar volume, 5 sessions
     range_pct: float | None = None          # 20-session high-low range, percent
+    # sensor pass (§8.6): cumulative window changes, not averages
+    change_1d_pct: float | None = None
+    change_5d_pct: float | None = None
+    change_20d_pct: float | None = None
+    change_60d_pct: float | None = None
+    ma20: float | None = None
+    turnover_rate_1d: float | None = None   # percent of shares outstanding
+    turnover_rate_5d: float | None = None   # 5-session window total
+    amplitude_1d_pct: float | None = None
+    stock_type: str = ""                    # STOCK | ETF | "" when not reported
+
+
+@dataclass(frozen=True)
+class MarketScreen:
+    """One paginated whole-market sensor pass, with its completeness flag."""
+
+    rows: tuple[ScreenRow, ...]
+    pages: int
+    complete: bool
+
+
+@dataclass(frozen=True)
+class PlateInfo:
+    code: str                                # US.LIST2015
+    plate_id: str                            # LIST2015
+    name: str
 
 
 @dataclass(frozen=True)
@@ -137,6 +163,55 @@ class Position:
     market_val: float
     avg_cost: float
     unrealized_pl: float
+
+
+@dataclass(frozen=True)
+class IndexSnapshot:
+    """One US index snapshot (SPX/VIX) used as macro backdrop, never as evidence.
+
+    `ma_pct` maps a lookback in sessions to percent above/below that close.
+    Breadth counts are only present for broad indices; zero means unavailable.
+    """
+
+    ticker: str
+    last_price: float
+    timestamp: datetime
+    prev_close: float | None = None
+    open_price: float | None = None
+    high: float | None = None
+    low: float | None = None
+    volume: float = 0.0
+    change_pct: float | None = None
+    amplitude_pct: float | None = None
+    ma_pct: dict[int, float] = field(default_factory=dict)
+    high_52w: float | None = None
+    low_52w: float | None = None
+    raise_count: int = 0
+    fall_count: int = 0
+    equal_count: int = 0
+    # sensor macro axes (§8.7); None when the snapshot does not report them
+    change_5d_pct: float | None = None
+    change_20d_pct: float | None = None
+    change_60d_pct: float | None = None
+
+
+@dataclass(frozen=True)
+class EconomicEvent:
+    """One US economic-calendar entry (actual/consensus/previous print).
+
+    An event with an empty `actual` is still scheduled or awaiting a print;
+    callers must not read empty as zero.
+    """
+
+    event_id: str
+    name: str
+    country: str
+    importance: int
+    event_time: datetime
+    previous: str = ""
+    consensus: str = ""
+    actual: str = ""
+    unit: str = ""
 
 
 @dataclass(frozen=True)

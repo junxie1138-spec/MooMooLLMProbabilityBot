@@ -49,13 +49,16 @@ def geometry_hash(*, bracket_mode: str, sl_bp: float, tp_bp: float, horizon_bars
 def screen_hash(*, source: str, top_n: int, require_persistence: bool, include_held: bool,
                 basket_priority: list[str], leaderboard_weights: Mapping[str, Any],
                 eligibility: Mapping[str, Any],
-                baskets: Mapping[str, Any],
+                baskets: Mapping[str, Any] | None = None,
+                universe_policy: Mapping[str, Any] | None = None,
                 candidate_allocation: Mapping[str, Any] | None = None) -> str:
-    """§4.4 screen-conditioned calibration scope. Callers pass the loaded
-    baskets mapping (definitions and order are required inputs — a screen
-    change must start a new calibration scope). Score weights and thresholds
-    belong in `leaderboard_weights`/`eligibility`. `candidate_allocation` is
-    present only when the overlay is active, so legacy hashes stay frozen."""
+    """§4.4/§11.6 screen-conditioned calibration scope. Exactly one of `baskets`
+    (legacy: definitions and order are scope inputs) or `universe_policy` (the
+    stable provider/quota/whitelist fingerprint, so daily membership churn does
+    not start a new scope) must be passed. `candidate_allocation` is present
+    only when the overlay is active, so legacy hashes stay frozen."""
+    if (baskets is None) == (universe_policy is None):
+        raise TypeError("screen_hash requires exactly one of baskets or universe_policy")
     payload = {
         "source": source,
         "top_n": top_n,
@@ -64,7 +67,8 @@ def screen_hash(*, source: str, top_n: int, require_persistence: bool, include_h
         "basket_priority": list(basket_priority),
         "leaderboard_weights": leaderboard_weights,
         "eligibility": eligibility,
-        "baskets": baskets,
+        "baskets" if baskets is not None else "universe_policy":
+            baskets if baskets is not None else universe_policy,
     }
     if candidate_allocation:
         payload["candidate_allocation"] = candidate_allocation

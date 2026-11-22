@@ -24,9 +24,8 @@ match the shipped config, so a missing block still enforces the challenge limits
 
 ## $100k virtual funds
 
-`universe.capital: 100000` records the competition's starting stake. The runtime
-currently pins the `5828025` normal paper book (~$1,000,000), where live sizing
-reads broker equity instead. It is an **initial bankroll only**:
+`universe.capital: 100000` records the competition's starting stake and matches
+the pinned contest book (`5830191`). It is an **initial bankroll only**:
 live sizing always reads broker equity from the portfolio snapshot, never this
 constant, so gains and losses flow through. The buy-and-hold control arm
 (`measurement.VirtualBook`) starts at the same stake and is never topped up.

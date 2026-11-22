@@ -150,8 +150,15 @@ def test_low_vol_profile_scores_the_middle_ground():
     assert all(0.0 <= s <= 100.0 for s in scores.values())
 
 
-def test_leveraged_basket_is_stubbed_and_disabled():
+def test_leveraged_profile_scores_the_shipped_band():
     out = conformity_score({"atr_pct": 0.05, "rvol": 9.0}, "leveraged", CFG)
+    assert not out.disabled and out.score is not None
+    assert 0.0 <= out.score <= 100.0
+
+
+def test_stub_profile_is_disabled_with_no_score():
+    cfg = config_with(leaderboard__conformity_profiles__leveraged={"stub": True})
+    out = conformity_score({"atr_pct": 0.05, "rvol": 9.0}, "leveraged", cfg)
     assert out.disabled and out.score is None
     assert out.degraded == ["basket_disabled"]
 
@@ -587,7 +594,8 @@ def test_score_components_namespaces_degraded_and_absent_news():
 
 
 def test_disabled_basket_carries_through_components():
-    out = score_components("TQQQ", "leveraged", intraday_payload(), None, CFG)
+    cfg = config_with(leaderboard__conformity_profiles__leveraged={"stub": True})
+    out = score_components("TQQQ", "leveraged", intraday_payload(), None, cfg)
     assert out.basket_disabled and out.conformity is None
     assert "conformity:basket_disabled" in out.degraded
 

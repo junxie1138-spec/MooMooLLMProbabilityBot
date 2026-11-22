@@ -21,11 +21,15 @@ from .types import (
     AccountInfo,
     Bar,
     BrokerError,
+    EconomicEvent,
+    IndexSnapshot,
     InstrumentInfo,
+    MarketScreen,
     NotConnectedError,
     OrderBook,
     OrderRequest,
     OrderStatus,
+    PlateInfo,
     Position,
     Quote,
     RateLimitError,
@@ -42,11 +46,25 @@ class BrokerTransport(Protocol):
     def subscribe_quotes(self, tickers: list[str]) -> None: ...
     def get_quote(self, ticker: str) -> Quote: ...
     def get_instrument_info(self, tickers: list[str]) -> list[InstrumentInfo]: ...
+    def get_index_snapshots(self, tickers: list[str]) -> list[IndexSnapshot]: ...
+    def search_economic_calendar(self, keyword: str, *, search_type: int = 1,
+                                 limit: int = 30, next_key: str = "",
+                                 ) -> tuple[list[EconomicEvent], str | None]: ...
     def get_cur_bars(self, ticker: str, num: int = 30, *, autype: int = 1,
                      extended_time: int = 0) -> list[Bar]: ...
     def get_history_bars(self, ticker: str, *, end: date, start: date | None = None,
                          num: int = 370, autype: int = 1,
                          extended_time: int = 0) -> list[Bar]: ...
+    def screen_us_stocks(self, *, min_price: float, min_market_cap: float,
+                         min_turnover_usd: float, limit: int = 300) -> list[ScreenRow]: ...
+    def screen_market_factors_page(self, *, min_price: float, min_market_cap: float,
+                                   limit: int = 300, next_key: str = "",
+                                   ) -> tuple[list[ScreenRow], str, bool]: ...
+    def list_industry_plates(self, *, market: str = "US",
+                             plate_class: str = "INDUSTRY") -> list[PlateInfo]: ...
+    def get_plate_members(self, plate_code: str, *, limit: int = 1000,
+                          max_pages: int = 20) -> list[str]: ...
+    def market_snapshot_batch(self, tickers: list[str]) -> list[IndexSnapshot]: ...
     def get_order_book(self, ticker: str) -> OrderBook: ...
     def submit_order(self, req: OrderRequest) -> OrderStatus: ...
     def cancel_order(self, client_order_id: str) -> OrderStatus: ...
@@ -112,6 +130,25 @@ class BrokerSession:
         log.error("broker reconnect exhausted backoff — no-new-entries mode")
         return False
 
+    def _try_call(self, kind: str, method: str, *args, **kwargs):
+        """One best-effort read: no reconnect backoff, no limiter wait, no
+        retries. A real -11 still cools the shared bucket, because that is the
+        broker telling us the quota accounting is wrong for every caller."""
+        if not self.connected:
+            raise NotConnectedError(f"gateway down; {method} skipped")
+        if not self._rl.try_acquire(kind):
+            raise RateLimitError(f"no {kind} quota available; {method} deferred")
+        try:
+            return getattr(self._t, method)(*args, **kwargs)
+        except NotConnectedError:
+            self._connected = False
+            raise
+        except RateLimitError:
+            # Cool the bucket, but not for the full broker window: a macro call
+            # must never park the 1s-class managed-exit watcher behind 30s.
+            self._rl.penalize(kind, cooldown=5.0)
+            raise
+
     def _call(self, kind: str, method: str, *args, **kwargs):
         fn = getattr(self._t, method)
         reconnected = False
@@ -161,6 +198,26 @@ class BrokerSession:
     def get_instrument_info(self, tickers: list[str]) -> list[InstrumentInfo]:
         return self._call("quote", "get_instrument_info", tickers)
 
+    def get_index_snapshots(self, tickers: list[str]) -> list[IndexSnapshot]:
+        return self._call("quote", "get_index_snapshots", tickers)
+
+    def search_economic_calendar(self, keyword: str, *, search_type: int = 1,
+                                 limit: int = 30, next_key: str = "",
+                                 ) -> tuple[list[EconomicEvent], str | None]:
+        """Read-only economic calendar search. Shares the quote quota with all
+        market data, so callers must deliberately throttle this."""
+        return self._call("quote", "search_economic_calendar", keyword,
+                          search_type=search_type, limit=limit, next_key=next_key)
+
+    def try_get_index_snapshots(self, tickers: list[str]) -> list[IndexSnapshot]:
+        return self._try_call("quote", "get_index_snapshots", tickers)
+
+    def try_search_economic_calendar(self, keyword: str, *, search_type: int = 1,
+                                     limit: int = 30, next_key: str = "",
+                                     ) -> tuple[list[EconomicEvent], str | None]:
+        return self._try_call("quote", "search_economic_calendar", keyword,
+                              search_type=search_type, limit=limit, next_key=next_key)
+
     @property
     def screener_available(self) -> bool:
         """Discovery is optional: a transport without a screener simply skips it."""
@@ -168,6 +225,44 @@ class BrokerSession:
 
     def screen_us_stocks(self, **kwargs) -> list[ScreenRow]:
         return self._call("quote", "screen_us_stocks", **kwargs)
+
+    def screen_market_factors(self, *, min_price: float, min_market_cap: float,
+                              limit: int = 300, max_pages: int = 25) -> MarketScreen:
+        """Rate-limited pagination: one limiter acquisition per screen page,
+        because every page spends the same shared quote quota."""
+        by_ticker: dict[str, ScreenRow] = {}
+        next_key = ""
+        pages = 0
+        complete = False
+        while pages < max(1, int(max_pages)):
+            batch, next_key, has_more = self._call(
+                "quote", "screen_market_factors_page", min_price=min_price,
+                min_market_cap=min_market_cap, limit=limit, next_key=next_key)
+            pages += 1
+            before = len(by_ticker)
+            for row in batch:
+                by_ticker.setdefault(row.ticker, row)
+            if not has_more or not next_key:
+                complete = True
+                break
+            if len(by_ticker) == before:
+                log.warning("sensor screen cursor added no rows — stopping early")
+                break
+        return MarketScreen(rows=tuple(by_ticker.values()), pages=pages,
+                            complete=complete)
+
+    def list_industry_plates(self, *, market: str = "US",
+                             plate_class: str = "INDUSTRY") -> list[PlateInfo]:
+        return self._call("quote", "list_industry_plates",
+                          market=market, plate_class=plate_class)
+
+    def get_plate_members(self, plate_code: str, *, limit: int = 1000,
+                          max_pages: int = 20) -> list[str]:
+        return self._call("quote", "get_plate_members", plate_code,
+                          limit=limit, max_pages=max_pages)
+
+    def market_snapshot_batch(self, tickers: list[str]) -> list[IndexSnapshot]:
+        return self._call("quote", "market_snapshot_batch", tickers)
 
     # -- intraday bars (plan P1) ----------------------------------------------------
 

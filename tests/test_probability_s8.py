@@ -220,7 +220,9 @@ def test_probability_bar_close_is_the_only_entry_path(tmp_path, monkeypatch):
 
 
 def test_bar_close_backfills_a_slot_skipped_before_a_forecast(tmp_path, monkeypatch):
-    cfg = probability_config(probability__candidates__max_forecasts_per_bar=2)
+    cfg = probability_config(
+        probability__candidates__allocation_mode="legacy",
+        probability__candidates__max_forecasts_per_bar=2)
     env = fresh_env(tmp_path, monkeypatch, config=cfg)
     runner = env.runtime.probability_runner
     original = runner._run_candidate
@@ -289,8 +291,8 @@ def test_sizing_charges_only_the_candidates_own_basket(tmp_path, monkeypatch):
                     config=probability_config(probability__sizing__max_entries_per_bar=10))
     tick_at(env, 10, 0)
     ctxs = {ctx.ticker: ctx for ctx in captured}
-    assert set(ctxs) == {"NVDA", "AMD", "SPY"}, captured
-    assert set(ctxs["NVDA"].basket_members) == {"NVDA", "AMD"}
+    # overlay gives each basket one slot and drops the correlated sibling (NVDA)
+    assert set(ctxs) == {"AMD", "SPY"}, captured
     assert set(ctxs["AMD"].basket_members) == {"NVDA", "AMD"}
     assert set(ctxs["SPY"].basket_members) == {"SPY"}
     env.store.close()
@@ -306,6 +308,7 @@ def test_sizing_sees_volatility_drawdown_and_cold_sector_correlation(
         return real(**kwargs)
     monkeypatch.setattr(runner_module, "size_entry", capture)
     env = fresh_env(tmp_path, monkeypatch, config=probability_config(
+        probability__candidates__allocation_mode="legacy",
         probability__sizing__max_entries_per_bar=10,
         # force cold clusters and a deterministic high-volatility trigger
         leaderboard__correlation__min_obs=10000,
@@ -388,7 +391,8 @@ def test_stale_quote_fails_the_policy_gate_closed(tmp_path, monkeypatch):
 
 
 def test_unknown_orders_block_the_ticker(tmp_path, monkeypatch):
-    env = fresh_env(tmp_path, monkeypatch)
+    env = fresh_env(tmp_path, monkeypatch, config=probability_config(
+        probability__candidates__allocation_mode="legacy"))
     env.runtime.execution.block_ticker("NVDA", "injected unknown leg")
     probability = tick_at(env, 10, 0)["bar_close"]["probability"]
     nvda = [d for d in probability["decisions"] if d["ticker"] == "NVDA"]
@@ -419,7 +423,9 @@ def test_global_bracket_block_is_recorded_as_a_no_action(tmp_path, monkeypatch):
 
 def test_same_tick_evidence_cannot_block_a_valid_entry(tmp_path, monkeypatch):
     env = fresh_env(tmp_path, monkeypatch,
-                    config=probability_config(probability__sizing__max_entries_per_bar=10))
+                    config=probability_config(
+                        probability__candidates__allocation_mode="legacy",
+                        probability__sizing__max_entries_per_bar=10))
     for seq, age in ((98, 2.0), (99, 3.0)):
         add_news(env.store, f"NVDA prior catalyst {seq}", ticker="NVDA",
                  age_hours=age, now=DAY.replace(hour=10, minute=0), seq=seq)
@@ -659,7 +665,7 @@ def test_labels_are_written_for_traded_and_untraded_forecasts(tmp_path, monkeypa
     runner = env.runtime.probability_runner
     runner.label_pending(now=env.clock())
     labels = env.store.query(type="forecast_label", limit=100)
-    assert len(labels) == 3, "every 10:00 lineage (traded or not) is labelled once"
+    assert len(labels) == 2, "every 10:00 lineage (traded or not) is labelled once"
     actions = {env.store.get(rec.payload["forecast_id"]).payload["action"]
                for rec in labels if env.store.get(rec.payload["forecast_id"])}
     assert actions == {"buy", "no-action"}, "untraded forecasts are labelled too"

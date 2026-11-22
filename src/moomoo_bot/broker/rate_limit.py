@@ -74,6 +74,25 @@ class RateLimiter:
                 raise TimeoutError(f"rate limit wait exceeded for {kind!r}")
             self._sleep(min(wait, 0.25))
 
+    def try_acquire(self, kind: str) -> bool:
+        """Non-blocking variant for optional background reads: consume a slot
+        only when one is immediately available, never sleep or wait."""
+        bucket = self._bucket(kind)
+        if bucket not in self._limits:
+            return True
+        with self._lock:
+            now = time.monotonic()
+            if self._cooldown_until > now:
+                return False
+            max_calls, window = self._allowance(bucket)
+            calls = self._calls[bucket]
+            while calls and now - calls[0] >= window + WINDOW_MARGIN_SECONDS:
+                calls.popleft()
+            if len(calls) >= max_calls:
+                return False
+            calls.append(now)
+            return True
+
     def penalize(self, kind: str, cooldown: float | None = None) -> None:
         """A -11 means our budget math was wrong: halve the bucket and pause
         callers. The pause spans the full server window — a short retry lands in

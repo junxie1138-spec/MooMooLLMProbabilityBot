@@ -564,7 +564,8 @@ def wall_env(monkeypatch, *, cash=100_000.0, config=None, tickers=("NVDA", "AMD"
     session.connect()
     portfolio = PortfolioState(session, st, tickers=list(tickers), stale_seconds=60, now=clock)
     portfolio.refresh()
-    snap_cfg = config or config_with()
+    snap_cfg = config or config_with(strategy__engine="leaderboard",
+                                     probability__enabled=False)
     validator = ProposalValidator(st, snap_cfg, portfolio, MarketCalendar(), now=clock,
                                   extra_factors=lambda: cluster_factors(st, snap_cfg, BASKET_MGR))
     eid = evidence_item(st, clock)
@@ -627,7 +628,9 @@ def test_the_daily_loss_stop_overrules_a_sized_buy(monkeypatch):
 
 
 def test_the_kill_switch_overrules_a_sized_buy(monkeypatch):
-    env = wall_env(monkeypatch, config=config_with(risk__daily_loss_stop_pct=0.5))
+    env = wall_env(monkeypatch, config=config_with(
+        strategy__engine="leaderboard", probability__enabled=False,
+        risk__daily_loss_stop_pct=0.5))
     assert env.validator.validate(proposal("NVDA", 0.05, env.eid), "d1", env.clock()).approved
     env.fake._cash = 89_000.0                                   # 11% drawdown
     env.portfolio.refresh()
@@ -655,7 +658,8 @@ def test_a_sized_exit_is_never_blocked_by_the_wall(monkeypatch):
 
 def test_competition_single_stock_cap_is_the_outer_bound(monkeypatch):
     # bot caps relaxed past the competition's 40%: the wall must still bind
-    loose = config_with(leaderboard__caps__single_name_pct=0.60,
+    loose = config_with(strategy__engine="leaderboard", probability__enabled=False,
+                        leaderboard__caps__single_name_pct=0.60,
                         leaderboard__sizing__max_target_weight=0.60,
                         leaderboard__ceilings__high_vol=0.60,
                         risk__max_position_pct=0.60)

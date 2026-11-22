@@ -1,0 +1,162 @@
+# Canonical 145 US industry plates (PRD Universe Arrangement v1, Appendix A).
+# The weekly quote_plate_list sweep reconciles these names with the live
+# registry; a plate whose live name is missing keeps its canonical row with
+# n_members 0. `monitor_only` plates count in breadth and can never consume a
+# tradeable slot. Sector names are the 11 sector roll-ups plus Structural.
+plates:
+  - {name: "Semiconductors", sector: Technology}
+  - {name: "Semiconductor Equipment & Materials", sector: Technology}
+  - {name: "Software – Infrastructure", sector: Technology}
+  - {name: "Software – Application", sector: Technology}
+  - {name: "Information Technology Services", sector: Technology}
+  - {name: "Computer Hardware", sector: Technology}
+  - {name: "Electronic Components", sector: Technology}
+  - {name: "Consumer Electronics", sector: Technology}
+  - {name: "Communication Equipment", sector: Technology}
+  - {name: "Scientific & Technical Instruments", sector: Technology}
+  - {name: "Electronics & Computer Distribution", sector: Technology}
+
+  - {name: "Internet Content & Information", sector: Communication Services}
+  - {name: "Entertainment", sector: Communication Services}
+  - {name: "Broadcasting", sector: Communication Services}
+  - {name: "Publishing", sector: Communication Services}
+  - {name: "Advertising Agencies", sector: Communication Services}
+  - {name: "Telecom Services", sector: Communication Services}
+  - {name: "Electronic Gaming & Multimedia", sector: Communication Services}
+
+  - {name: "Auto Manufacturers", sector: Consumer Discretionary}
+  - {name: "Auto Parts", sector: Consumer Discretionary}
+  - {name: "Auto & Truck Dealerships", sector: Consumer Discretionary}
+  - {name: "Apparel Retail", sector: Consumer Discretionary}
+  - {name: "Apparel Manufacturing", sector: Consumer Discretionary}
+  - {name: "Footwear & Accessories", sector: Consumer Discretionary}
+  - {name: "Luxury Goods", sector: Consumer Discretionary}
+  - {name: "Department Stores", sector: Consumer Discretionary}
+  - {name: "Specialty Retail", sector: Consumer Discretionary}
+  - {name: "Internet Retail", sector: Consumer Discretionary}
+  - {name: "Home Improvement Retail", sector: Consumer Discretionary}
+  - {name: "Restaurants", sector: Consumer Discretionary}
+  - {name: "Lodging", sector: Consumer Discretionary}
+  - {name: "Leisure", sector: Consumer Discretionary}
+  - {name: "Resorts & Casinos", sector: Consumer Discretionary}
+  - {name: "Gambling", sector: Consumer Discretionary}
+  - {name: "Travel Services", sector: Consumer Discretionary}
+  - {name: "Recreational Vehicles", sector: Consumer Discretionary}
+  - {name: "Furnishings, Fixtures & Appliances", sector: Consumer Discretionary}
+  - {name: "Residential Construction", sector: Consumer Discretionary}
+  - {name: "Textile Manufacturing", sector: Consumer Discretionary}
+  - {name: "Education & Training Services", sector: Consumer Discretionary}
+  - {name: "Personal Services", sector: Consumer Discretionary}
+
+  - {name: "Grocery Stores", sector: Consumer Staples}
+  - {name: "Discount Stores", sector: Consumer Staples}
+  - {name: "Beverages – Brewers", sector: Consumer Staples}
+  - {name: "Beverages – Non-Alcoholic", sector: Consumer Staples}
+  - {name: "Beverages – Wineries & Distilleries", sector: Consumer Staples}
+  - {name: "Packaged Foods", sector: Consumer Staples}
+  - {name: "Confectioners", sector: Consumer Staples}
+  - {name: "Tobacco", sector: Consumer Staples}
+  - {name: "Household & Personal Products", sector: Consumer Staples}
+  - {name: "Food Distribution", sector: Consumer Staples}
+  - {name: "Pharmaceutical Retailers", sector: Consumer Staples}
+  - {name: "Farm Products", sector: Consumer Staples}
+
+  - {name: "Biotechnology", sector: Health Care}
+  - {name: "Drug Manufacturers – General", sector: Health Care}
+  - {name: "Drug Manufacturers – Specialty & Generic", sector: Health Care}
+  - {name: "Medical Devices", sector: Health Care}
+  - {name: "Medical Instruments & Supplies", sector: Health Care}
+  - {name: "Medical Distribution", sector: Health Care}
+  - {name: "Diagnostics & Research", sector: Health Care}
+  - {name: "Health Information Services", sector: Health Care}
+  - {name: "Medical Care Facilities", sector: Health Care}
+  - {name: "Healthcare Plans", sector: Health Care}
+
+  - {name: "Banks – Diversified", sector: Financials}
+  - {name: "Banks – Regional", sector: Financials}
+  - {name: "Capital Markets", sector: Financials}
+  - {name: "Asset Management", sector: Financials}
+  - {name: "Credit Services", sector: Financials}
+  - {name: "Financial Data & Stock Exchanges", sector: Financials}
+  - {name: "Insurance – P&C", sector: Financials}
+  - {name: "Insurance – Life", sector: Financials}
+  - {name: "Insurance – Diversified", sector: Financials}
+  - {name: "Insurance – Reinsurance", sector: Financials}
+  - {name: "Insurance – Specialty", sector: Financials}
+  - {name: "Insurance Brokers", sector: Financials}
+  - {name: "Financial Conglomerates", sector: Financials}
+  - {name: "Mortgage Finance", sector: Financials}
+
+  - {name: "REIT – Mortgage", sector: Real Estate}
+  - {name: "REIT – Hotel & Motel", sector: Real Estate}
+  - {name: "REIT – Healthcare Facilities", sector: Real Estate}
+  - {name: "REIT – Office", sector: Real Estate}
+  - {name: "REIT – Diversified", sector: Real Estate}
+  - {name: "REIT – Residential", sector: Real Estate}
+  - {name: "REIT – Industrial", sector: Real Estate}
+  - {name: "REIT – Retail", sector: Real Estate}
+  - {name: "REIT – Specialty", sector: Real Estate}
+  - {name: "Real Estate Services", sector: Real Estate}
+  - {name: "Real Estate – Development", sector: Real Estate}
+  - {name: "Real Estate – Diversified", sector: Real Estate}
+
+  - {name: "Aerospace & Defense", sector: Industrials}
+  - {name: "Airlines", sector: Industrials}
+  - {name: "Airports & Air Services", sector: Industrials}
+  - {name: "Marine Shipping", sector: Industrials}
+  - {name: "Trucking", sector: Industrials}
+  - {name: "Railroads", sector: Industrials}
+  - {name: "Integrated Freight & Logistics", sector: Industrials}
+  - {name: "Industrial Distribution", sector: Industrials}
+  - {name: "Consulting Services", sector: Industrials}
+  - {name: "Specialty Business Services", sector: Industrials}
+  - {name: "Staffing & Employment Services", sector: Industrials}
+  - {name: "Security & Protection Services", sector: Industrials}
+  - {name: "Rental & Leasing Services", sector: Industrials}
+  - {name: "Waste Management", sector: Industrials}
+  - {name: "Pollution & Treatment Controls", sector: Industrials}
+  - {name: "Infrastructure Operations", sector: Industrials}
+  - {name: "Engineering & Construction", sector: Industrials}
+  - {name: "Building Products & Equipment", sector: Industrials}
+  - {name: "Specialty Industrial Machinery", sector: Industrials}
+  - {name: "Farm & Heavy Construction Machinery", sector: Industrials}
+  - {name: "Tools & Accessories", sector: Industrials}
+  - {name: "Metal Fabrication", sector: Industrials}
+  - {name: "Electrical Equipment & Parts", sector: Industrials}
+  - {name: "Conglomerates", sector: Industrials}
+  - {name: "Business Equipment & Supplies", sector: Industrials}
+
+  - {name: "Specialty Chemicals", sector: Materials}
+  - {name: "Chemicals", sector: Materials}
+  - {name: "Steel", sector: Materials}
+  - {name: "Aluminum", sector: Materials}
+  - {name: "Copper", sector: Materials}
+  - {name: "Gold", sector: Materials}
+  - {name: "Silver", sector: Materials}
+  - {name: "Other Precious Metals & Mining", sector: Materials}
+  - {name: "Other Industrial Metals & Mining", sector: Materials}
+  - {name: "Lumber & Wood Production", sector: Materials}
+  - {name: "Paper & Paper Products", sector: Materials}
+  - {name: "Packaging & Containers", sector: Materials}
+  - {name: "Agricultural Inputs", sector: Materials}
+  - {name: "Building Materials", sector: Materials}
+
+  - {name: "Oil & Gas E&P", sector: Energy}
+  - {name: "Oil & Gas Integrated", sector: Energy}
+  - {name: "Oil & Gas Midstream", sector: Energy}
+  - {name: "Oil & Gas Refining & Marketing", sector: Energy}
+  - {name: "Oil & Gas Drilling", sector: Energy}
+  - {name: "Oil & Gas Equipment & Services", sector: Energy}
+  - {name: "Uranium", sector: Energy}
+  - {name: "Coking Coal", sector: Energy}
+  - {name: "Thermal Coal", sector: Energy}
+
+  - {name: "Utilities – Regulated Electric", sector: Utilities}
+  - {name: "Regulated Gas", sector: Utilities}
+  - {name: "Regulated Water", sector: Utilities}
+  - {name: "Diversified", sector: Utilities}
+  - {name: "Renewable", sector: Utilities}
+  - {name: "Independent Power Producers", sector: Utilities}
+  - {name: "Solar", sector: Utilities}
+
+  - {name: "Shell Companies", sector: Structural, monitor_only: true}

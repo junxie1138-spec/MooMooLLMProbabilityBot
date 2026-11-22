@@ -1,0 +1,51 @@
+# Benchmark/ETF whitelist (PRD §8.10/§10.7). The 20 ETF slots are selected
+# from this file, never from industry plates (ETFs are not reliably members).
+# Every long fund must carry `primary_sector` or an etf_holdings entry in
+# baskets.yaml; an unmodeled long fund contributes zero sector exposure today
+# (§11.7), so the validator rejects it instead of understating concentration.
+# `exposure` is the duplicate-exposure key; inverses carry `inverse_of`.
+version: 1
+etfs:
+  SPY:  {class: broad,    sector: broad_market, theme: broad_market, exposure: spx}
+  QQQ:  {class: broad,    sector: broad_market, theme: mega_cap_tech, exposure: ndx}
+  VTI:  {class: broad,    sector: broad_market, theme: broad_market, exposure: us_total}
+  DIA:  {class: broad,    sector: broad_market, theme: broad_market, exposure: dow}
+  IWM:  {class: broad,    sector: broad_market, theme: small_caps, exposure: rut}
+
+  TQQQ: {class: leveraged, sector: broad_market, theme: leveraged_tech, exposure: ndx_3x}
+  SOXL: {class: leveraged, sector: Technology, theme: leveraged_semis, exposure: sox_3x}
+  UPRO: {class: leveraged, sector: broad_market, theme: leveraged_broad, exposure: spx_3x}
+  TNA:  {class: leveraged, sector: broad_market, theme: leveraged_small, exposure: rut_3x}
+  SPXL: {class: leveraged, sector: broad_market, theme: leveraged_broad, exposure: spx_3x_l}
+
+  XLK:  {class: sector, sector: Technology, theme: mega_cap_tech, primary_sector: Technology}
+  XLC:  {class: sector, sector: Communication Services, theme: streaming_entertainment, primary_sector: Communication Services}
+  XLY:  {class: sector, sector: Consumer Discretionary, theme: retail, primary_sector: Consumer Discretionary}
+  XLP:  {class: sector, sector: Consumer Staples, theme: staples, primary_sector: Consumer Staples}
+  XLV:  {class: sector, sector: Health Care, theme: managed_care, primary_sector: Health Care}
+  XLF:  {class: sector, sector: Financials, theme: banks, primary_sector: Financials}
+  XLRE: {class: sector, sector: Real Estate, theme: reits, primary_sector: Real Estate}
+  XLI:  {class: sector, sector: Industrials, theme: industrials, primary_sector: Industrials}
+  XLB:  {class: sector, sector: Materials, theme: gold_miners, primary_sector: Materials}
+  XLE:  {class: sector, sector: Energy, theme: oil_gas, primary_sector: Energy}
+  XLU:  {class: sector, sector: Utilities, theme: utilities, primary_sector: Utilities}
+
+  SMH:  {class: sector, sector: Technology, theme: semis_equipment, primary_sector: Technology}
+  SOXX: {class: sector, sector: Technology, theme: semis_equipment, primary_sector: Technology}
+  IGV:  {class: sector, sector: Technology, theme: observability, primary_sector: Technology}
+  XBI:  {class: sector, sector: Health Care, theme: biotech, primary_sector: Health Care}
+  KRE:  {class: sector, sector: Financials, theme: banks, primary_sector: Financials}
+  JETS: {class: sector, sector: Industrials, theme: airlines, primary_sector: Industrials}
+  ITA:  {class: sector, sector: Industrials, theme: defense, primary_sector: Industrials}
+  XME:  {class: sector, sector: Materials, theme: gold_miners, primary_sector: Materials}
+  TAN:  {class: sector, sector: Utilities, theme: solar, primary_sector: Utilities}
+  GDX:  {class: sector, sector: Materials, theme: gold_miners, primary_sector: Materials}
+  XOP:  {class: sector, sector: Energy, theme: oil_gas, primary_sector: Energy}
+  IBIT: {class: sector, sector: Financials, theme: crypto, primary_sector: Financials}
+  XRT:  {class: sector, sector: Consumer Discretionary, theme: retail, primary_sector: Consumer Discretionary}
+
+  SH:   {class: inverse, sector: hedge, theme: hedge, inverse_of: spx, exposure: spx_inv}
+  SDS:  {class: inverse, sector: hedge, theme: hedge, inverse_of: spx, exposure: spx_inv}
+  PSQ:  {class: inverse, sector: hedge, theme: hedge, inverse_of: ndx, exposure: ndx_inv}
+  SQQQ: {class: inverse, sector: hedge, theme: hedge, inverse_of: ndx, exposure: ndx_inv}
+  SPXU: {class: inverse, sector: hedge, theme: hedge, inverse_of: spx, exposure: spx_inv_3x}

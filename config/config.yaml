@@ -23,10 +23,10 @@ probability:
     include_held: true
     require_persistence: false
     max_forecasts_per_bar: 5          # total across baskets
-    basket_priority: [broad_etf, low_vol, high_vol]
+    basket_priority: [broad_etf, low_vol, high_vol, leveraged]
     # legacy: held-first, basket priority. overlay: one guaranteed slot per
     # basket with candidates, the rest by rank/spread/liquidity/readiness.
-    allocation_mode: legacy
+    allocation_mode: overlay
 
   bracket:
     mode: atr                         # atr only in v2 first release
@@ -149,8 +149,9 @@ market:
 
 universe:
   tickers: [NVDA, AMD, GOOGL, MU, TSLA]
-  capital: 100000                      # the competition's $100k virtual stake. The
-                                       # pinned book (5828025) holds ~$1M. Initial
+  provider: discovery                 # arrangement enables after §18 sign-off
+  capital: 100000                      # the competition's $100k virtual stake, which
+                                       # matches the pinned contest book. Initial
                                        # bankroll only — live sizing always uses broker
                                        # equity, never this value.
 
@@ -167,10 +168,95 @@ discovery:
   screen_limit: 300                # one page per day; 300 is the backend hard cap
                                    # and the page is the 300 largest caps, re-ranked
                                    # locally by 5-day dollar volume
-  active_names: 30                 # names polled intraday (15-min bars + order books)
+  active_names: 50                 # names polled intraday: 25 low_vol + 25 high_vol
+                                   # (broad_etf 5 and leveraged 5 are hand-maintained)
+                                   # bar close costs 2 calls per name; 60 names ≈ 60s
   min_candidates: 15               # fewer usable rows than this ⇒ no rewrite
   high_vol_share: 0.5              # top share of the pool by 20-day range ⇒ high_vol
   baskets: [low_vol, high_vol]
+
+# Universe Arrangement v1 sensor board (PRD §8, Appendix B). The arrangement
+# itself ships disabled pending the §18 operator confirmations; the board can
+# still be refreshed and read without changing membership.
+sensorboard:
+  version: 1
+  macros:
+    equity: [SPY, QQQ, IWM, DIA, VTI]
+    rates: [TLT, IEF, SHY]
+    credit: [HYG, LQD]
+    dollar: [UUP]
+    commodities: [GLD, SLV, USO, UNG, CPER, URA]
+    vol: [VIX, VIX3M]
+    crypto: [IBIT]
+  registry:
+    source: moomoo.quote_plate_list
+    market: US
+    plate_class: INDUSTRY
+    retain_all: true
+    refresh: weekly
+    max_age_days: 7
+    min_plates: 100
+    industries_file: config/sensorboard/industries.yaml
+  themes_file: config/sensorboard/themes.yaml
+  etfs_file: config/sensorboard/etfs.yaml
+  metrics:
+    windows: [1, 5, 20, 60]
+    ratios: [IEF/SHY, TLT/SHY, HYG/LQD, HYG/IEF, VIX/VIX3M, GLD/CPER]
+  screen:
+    min_price: 1.0
+    min_market_cap_usd: 10000000     # sensor breadth floor; tunable
+    page_limit: 300
+    max_pages: 25
+    min_rows: 2500
+  refresh:
+    daily: "16:35"
+    hourly: ["05:00", "06:00", "07:00", "08:20", "08:45"]
+    freeze_start: "09:05"
+    freeze_deadline: "09:20"         # hard stop 09:25; otherwise keep the last plan
+    narrow: "12:30"
+    hourly_sector_mode: proxy
+  selectability:
+    min_tradable_members: 3
+    min_addv_usd: 20000000
+    structural_monitor_only: [Shell Companies]
+  regime:
+    enter_z: 1.0
+    exit_z: 0.5
+  stories:
+    window_hours: 48
+    half_life_hours: 6
+    corroboration_lambda: 0.7
+    max_items: 800
+
+arrangement:
+  enabled: false                     # PRD §18 confirmations pending; discovery stays the provider
+  quota_version: 1                   # bump = new calibration scope (§11.6)
+  etf_whitelist_version: 1
+  llm_timeout_seconds: 240
+  sticky_core: 50
+  rotating: 30
+  max_changes_per_day: 10
+  confirmations: 2
+  max_llm_tokens_per_run: 20000
+  hourly_model: efficient
+  freeze_model: strong
+  themes_min: 2
+  themes_max: 4
+  theme_share_min: 0.10
+  theme_share_max: 0.30
+  max_names_per_theme: 24
+  max_stale_minutes: 90
+  max_industry_age_minutes: 240
+  store_lock_alert_attempts: 3
+  earnings_guard_enabled: false
+  earnings_guard_sessions: 2
+  etf_expression:
+    broad_etf: 5
+    leveraged: [3, 5]
+    sector_etf_derived: true         # sector_etf count = 15 - leveraged
+    max_inverse_in_universe: 2
+    max_inverse_positions: 1
+    inverse_whitelist: [SH, SDS, PSQ, SQQQ, SPXU]
 
 # Moomoo x Qoder AI Paper Trading Agent Challenge guardrails. These are the
 # competition's rules, not tuning knobs: hard ceilings checked on every entry.
@@ -198,12 +284,12 @@ broker:
   # per cycle, so hot config edits cannot move orders to another book. Unset or
   # wrong fails closed; it never defaults to another book.
   # Hard rule (moomoo_mcp.ALLOWED_ACCOUNT_ID): the live transport refuses any
-  # account id other than 5828025, so pointing this elsewhere cannot trade.
-  # Current login (verified 2026-11-19 via sim_trade_account_list):
-  #   5828025 = "US Margin Account [Paper Trading]" (normal US paper book, ~$1M)
-  #   5830191 = "Moomoo x Qoder AI Paper Trading Agent Challenge" (contest book — blocked)
+  # account id other than 5830191, so pointing this elsewhere cannot trade.
+  # Current login (verified 2026-11-20 via sim_trade_account_list):
+  #   5830191 = "Moomoo x Qoder AI Paper Trading Agent Challenge" (contest book — active)
+  #   5828025 = "US Margin Account [Paper Trading]" (normal US paper book, ~$1M — blocked)
   # 5829978 / 5827152 belong to a different login and are not visible here.
-  paper_acc_id: 5828025
+  paper_acc_id: 5830191
   market_id: 100                       # US margin/short paper market
   reconnect_backoff_seconds: [1, 2, 5, 10, 30, 60]
   rate_limits:                        # conservative until S1 gate 8 verifies real limits
@@ -253,6 +339,8 @@ risk:
     drawdown_bands: [0.02, 0.05, 0.10]     # from peak equity
     day_pnl_bands: [0.015, 0.03]           # from prior close, both directions
     rearm_margin: 0.005                    # hysteresis before re-firing a band
+  caps:
+    sector_nav_overrides: {hedge: 0.03}    # §10.7 inverse sleeve cap
 
 priority:
   # The score calculation is deterministic after interpretation. The model
@@ -388,6 +476,25 @@ feeds:
     - "https://www.bls.gov/feed/cpi.rss"
     - "https://www.bls.gov/feed/empsit.rss"
 
+macro:
+  # Application-supplied backdrop for the interpreter only: never evidence, a
+  # feed_item, or a trigger. Calls share the market-data quota, so the cadence
+  # is deliberately small. The index refresh runs during the regular session;
+  # calendar slots bracket the 08:30 ET BLS releases.
+  enabled: true
+  index_tickers: [SPX, VIX]
+  index_refresh_seconds: 1800
+  calendar_keywords: ["CPI", "PCE", "Nonfarm Payrolls", "Fed Interest Rate Decision"]
+  calendar_search_type: 1            # ECONOMIC_DATA: actual/consensus prints
+  calendar_page_limit: 30
+  calendar_pages: 2
+  calendar_refresh_hhmm_et: ["08:20", "08:45", "10:05", "14:05", "16:35"]
+  calendar_min_importance: 2
+  calendar_countries: ["United States"]
+  calendar_recent_days: 14
+  calendar_upcoming_days: 14
+  calendar_max_events: 8
+
 reviews:
   schedule_et: ["08:00", "12:30", "15:30"]   # stored as ET + resolved UTC instant
   # The leaderboard's rank-based portfolio checks reuse this same schedule
@@ -428,12 +535,12 @@ leaderboard:
     recorder: true                    # record bars from day one, even in read-only mode
 
   # Fraction of NAV per basket. Sums to 0.75 = 1 - cash.target_pct.
-  # leveraged 0.0 disables the basket entirely (profile stubbed, no entries).
+  # leveraged (3x products) is carved from high_vol: 0.15 -> 0.10 + 0.05.
   ceilings:
     broad_etf: 0.35
     low_vol: 0.25
-    high_vol: 0.15
-    leveraged: 0.0
+    high_vol: 0.10
+    leveraged: 0.05
 
   cash:
     target_pct: 0.25                  # aim to keep a quarter in cash
@@ -466,7 +573,10 @@ leaderboard:
       vwap_adherence: {weight: 0.25, prefer: band, low: 0.30,   high: 0.80, tolerance: 0.40}
       rvol:           {weight: 0.35, prefer: high, low: 1.00,   high: 2.50}
     leveraged:
-      stub: true                      # disabled basket; never scored, never traded
+      # 3x ETFs: measured 15-min ATR% medians 0.5% (UPRO) to 1.9% (SOXL).
+      atr_pct:        {weight: 0.40, prefer: high, low: 0.0050, high: 0.0300}
+      vwap_adherence: {weight: 0.30, prefer: high, low: 0.45,   high: 0.90}
+      rvol:           {weight: 0.30, prefer: high, low: 1.00,   high: 2.50}
 
   eligibility:                        # a failed gate means NO score, not a low score
     min_addv_usd: 20000000            # average daily dollar volume

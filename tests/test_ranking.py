@@ -233,7 +233,8 @@ def test_ranks_and_percentiles_are_within_basket(tmp_path):
 
 def test_only_the_top_five_are_flagged(tmp_path):
     rows = refresh(make_env(tmp_path))
-    assert sorted(r.ticker for r in rows if r.top_n) == sorted(ORDER[:5] + ["SPY", "QQQ"])
+    assert sorted(r.ticker for r in rows if r.top_n) == sorted(
+        ORDER[:5] + ["SPY", "QQQ", "TQQQ"])
     tail = by_ticker(rows)
     assert tail["AVGO"].rank == 6 and not tail["AVGO"].top_n
     assert tail["PLTR"].rank == 7 and not tail["PLTR"].top_n
@@ -253,7 +254,7 @@ def test_two_consecutive_bars_make_the_top_five_entry_ready(tmp_path):
     advance(env)
     rows = refresh(env)
     ready = [r for r in rows if r.entry_ready]
-    assert sorted(r.ticker for r in ready) == sorted(ORDER[:5] + ["SPY", "QQQ"])
+    assert sorted(r.ticker for r in ready) == sorted(ORDER[:5] + ["SPY", "QQQ", "TQQQ"])
     assert all(r.persistence == 2 for r in ready)
     assert all(not r.blocked and r.eligible for r in ready)
 
@@ -301,7 +302,9 @@ def test_rank_six_is_never_promoted_into_a_blocked_slot(tmp_path):
         **BASKETS["baskets"],
         "leveraged": {"tickers": ["TQQQ", "SOXL", "UPRO", "SPXL", "TNA", "LABU"]}}}
     env = make_env(tmp_path, baskets=baskets,
-                   cfg=config_with(leaderboard__ceilings__leveraged=0.10))
+                   cfg=config_with(leaderboard__ceilings__leveraged=0.10,
+                                   leaderboard__conformity_profiles__leveraged={
+                                       "stub": True}))
     refresh(env)
     advance(env)
     rows = [r for r in refresh(env) if r.basket == "leveraged"]
@@ -329,7 +332,8 @@ def test_ineligible_name_has_no_score_and_consumes_no_rank(tmp_path):
 
 
 def test_leveraged_basket_is_disabled_by_ceiling_zero(tmp_path):
-    rows = by_ticker(refresh(make_env(tmp_path)))
+    rows = by_ticker(refresh(make_env(
+        tmp_path, cfg=config_with(leaderboard__ceilings__leveraged=0.0))))
     tqqq = rows["TQQQ"]
     assert not tqqq.eligible
     assert tqqq.eligibility_reason == "basket disabled (ceiling 0)"
@@ -535,7 +539,8 @@ def test_summary_reports_ranks_ready_and_blocked(tmp_path):
     text = summary(refresh(env), now=env.clock())
     assert "NVDA#" in text and "blocked=NVDA" in text
     assert "ready=AMD,GOOGL,MU,TSLA" in text
-    assert "leveraged:" in text and "ineligible=1" in text
+    assert "leveraged: TQQQ#1" in text and "ready=TQQQ" in text
+    assert "ineligible" not in text
     assert summary([]) == "leaderboard  — empty"
 
 
@@ -551,7 +556,7 @@ def test_table_shows_every_audit_column(tmp_path):
     nvda_line = [ln for ln in table.splitlines() if ln.startswith("NVDA")][0]
     assert "ready" in nvda_line
     tqqq_line = [ln for ln in table.splitlines() if ln.startswith("TQQQ")][0]
-    assert "ineligible" in tqqq_line and "basket disabled (ceiling 0)" in tqqq_line
+    assert "ready" in tqqq_line and "leveraged" in tqqq_line
     assert format_table(rows, limit=2).endswith("... 8 more rows")
 
 
@@ -599,7 +604,7 @@ def test_real_features_and_bars_produce_a_ranked_board(tmp_path):
                                                  step=0.05 * (i + 1)), now=env.clock())
     rows = refresh(env)
     scored = [r for r in rows if r.score is not None]
-    assert len(scored) == 9  # TQQQ is disabled by ceiling 0
+    assert len(scored) == 10  # TQQQ included since the leveraged basket is enabled
     assert all(r.rank is not None and r.percentile is not None for r in scored)
     assert all(r.detail["features"]["session_bar_count"] == 26 for r in scored)
     assert all(r.regime == "close" for r in scored)

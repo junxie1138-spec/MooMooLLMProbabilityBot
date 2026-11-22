@@ -646,7 +646,8 @@ def test_the_cash_floor_binds_before_the_position_cap(monkeypatch):
 
 
 def test_a_disabled_basket_never_buys(monkeypatch):
-    env = make_env(monkeypatch)
+    env = make_env(monkeypatch,
+                   cfg=config_with(leaderboard__ceilings__leveraged=0.0))
     write_row(env, "TQQQ", basket="leveraged", rank=1)
     assert env.pipeline.on_bar_close() == []
 

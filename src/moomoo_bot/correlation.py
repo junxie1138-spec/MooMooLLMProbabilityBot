@@ -322,6 +322,7 @@ def cluster_factors(store: EvidenceStore, config: ConfigSnapshot,
     caps = config.get("leaderboard.caps", {}) or {}
     cluster_cap = float(caps.get("cluster_nav_pct", 0.10))
     sector_cap = float(caps.get("sector_nav_pct", 0.25))
+    overrides = config.get("risk.caps.sector_nav_overrides", {}) or {}
     snapshot = baskets.current()
     groups: dict[str, FactorGroup] = {}
     by_cluster: dict[str, list[str]] = {}
@@ -339,6 +340,7 @@ def cluster_factors(store: EvidenceStore, config: ConfigSnapshot,
                                                   cluster_cap)
     for sector, members in sorted(by_sector.items()):
         if len(members) > 1:
+            cap = float(overrides.get(sector, sector_cap))
             groups[f"sector:{sector}"] = FactorGroup(f"sector:{sector}", tuple(sorted(members)),
-                                                     sector_cap)
+                                                     cap)
     return list(groups.values())

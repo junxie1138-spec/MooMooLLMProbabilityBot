@@ -624,7 +624,8 @@ def test_overlay_never_selects_the_same_row_twice():
 
 
 def test_deferred_rows_order_the_slot_backfill_queue():
-    cfg = config_with(probability__candidates__top_n=2,
+    cfg = config_with(probability__candidates__allocation_mode="legacy",
+                      probability__candidates__top_n=2,
                       probability__candidates__max_forecasts_per_bar=2,
                       probability__candidates__basket_priority=["high_vol", "broad_etf"])
     rows = [row("NVDA", "high_vol", 1), row("AMD", "high_vol", 2),
@@ -680,7 +681,8 @@ def test_candidate_selection_reports_coverage_source_and_deferred():
 
 
 def test_candidate_selection_pins_held_order_and_include_held_flag():
-    cfg = config_with(probability__candidates__top_n=2,
+    cfg = config_with(probability__candidates__allocation_mode="legacy",
+                      probability__candidates__top_n=2,
                       probability__candidates__basket_priority=["high_vol"])
     rows = [row("AMD", "high_vol", 1), row("NVDA", "high_vol", 2),
             row("TSLA", "high_vol", 7)]

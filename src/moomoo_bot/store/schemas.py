@@ -48,6 +48,16 @@ RECORD_TYPES = (
     "trade_transition",
     # additive (discovery): one whole-market screen per trading day
     "discovery_snapshot",
+    # additive (macro): index/VIX backdrop + calendar prints for the interpreter
+    "macro_context",
+    # additive (universe arrangement v1): sensor board and plan attribution
+    "plate_registry",
+    "sensor_snapshot",
+    "story_cluster",
+    "story_member",
+    "arrangement_run",
+    "arrangement_snapshot",
+    "arrangement_rejection",
 )
 
 # -- decision state machine (§8.2, persisted names) ---------------------------

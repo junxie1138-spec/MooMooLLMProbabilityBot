@@ -240,13 +240,15 @@ class InterpretationWorker:
     def __init__(self, config: ConfigSnapshot, client: QcaClient, store: EvidenceStore,
                  *, http_get: HttpGet = default_http_get,
                  now: Callable[[], datetime] = now_utc,
-                 laya: Laya | None = None):
+                 laya: Laya | None = None,
+                 macro_context: Callable[[], dict | None] | None = None):
         self._config = config
         self._client = client
         self._store = store
         self._http = http_get
         self._now = now
         self._laya = laya
+        self._macro_context = macro_context
         self._max_tokens = config.get("interpretation.interpret_max_tokens", 4000)
         self._timeout = config.get("budgets.agent_timeout_seconds", 180)
         self._repairs = config.get("budgets.schema_repairs", 1)
@@ -336,6 +338,10 @@ class InterpretationWorker:
         Returns (fields, failure_reason)."""
         context = {"article": text, "laya_hints": hints, "ticker": ticker,
                    "hints_authoritative": False}
+        if self._macro_context is not None:
+            macro = self._macro_context()
+            if macro:
+                context["macro_context"] = macro
         try:
             raw = self._client.dispatch("interpretation", "interpret", context,
                                         timeout=timeout)
