@@ -300,6 +300,18 @@ def test_open_bracket_and_leg_caps_are_enforced():
     assert open_trade(legs)["outcome"] == "max_order_legs_per_session"
 
 
+def test_null_open_bracket_cap_allows_another_name():
+    env = make_env(
+        config=base_config(probability__sizing__max_open_brackets=None),
+        broker=FlakyBroker(cash=100_000.0, prices={"NVDA": 100.0, "AMD": 50.0}))
+    assert open_trade(env)["outcome"] == "filled"
+    second = env.manager.open_trade(forecast_id="f2", ticker="AMD",
+                                    quantity=10, geometry=GEOM,
+                                    planned_entry_price=50.0)
+    assert second["outcome"] == "filled"
+    assert len(env.manager.trades()) == 2
+
+
 def test_watcher_degrades_under_quote_limit_and_surfaces_crash_exposure():
     env = make_env(config=base_config(broker__rate_limits__quote_calls_per_30s=30))
     open_trade(env)

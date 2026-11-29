@@ -6,9 +6,11 @@ no cap ever traps an exit, and the no-reset/no-revival invariant.
 """
 
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from helpers import entry_decision
 from moomoo_bot.broker.fake import FakeBroker
 from moomoo_bot.broker.moomoo_mcp import _instrument_type
 from moomoo_bot.broker.rate_limit import RateLimiter
@@ -53,6 +55,16 @@ def make_config(**over):
                       "max_adverse_move_pct": 0.015, "order_timeout_seconds": 300,
                       "partial_fill_policy": "cancel_remainder",
                       "partial_fill_grace_seconds": 60},
+        "broker": {"paper_acc_id": "paper-test"},
+        "probability": {
+            "session_exit_buffer_minutes": 5,
+            "directional": {
+                "strategy_version": "directional-v1",
+                "model_version": "directional-hist-v1",
+                "exit_policy": "protective_stop_time_exit_no_target",
+                "contest_cutoff_et": "15:30",
+                "decision_ttl_seconds": 900,
+                "max_validation_drift_bp": 100}},
     }
     for dotted, val in over.items():
         node = values
@@ -60,7 +72,13 @@ def make_config(**over):
         for p in parts[:-1]:
             node = node.setdefault(p, {})
         node[parts[-1]] = val
-    return ConfigSnapshot(values)
+    global _LAST_CONFIG
+    _LAST_CONFIG = ConfigSnapshot(values)
+    return _LAST_CONFIG
+
+
+_LAST_CONFIG = None
+_ACTIVE = None
 
 
 def evidence(store, clock, ticker):
@@ -73,10 +91,17 @@ def evidence(store, clock, ticker):
 
 
 def proposal(ticker="NVDA", target=0.10, action="buy", evidence=()):
-    return {"action": action, "ticker": ticker, "target_weight": target,
-            "thesis": "evidence-backed thesis", "thesis_evidence_ids": list(evidence),
-            "invalidation": "guidance cut", "horizon": "weeks", "confidence": 0.7,
-            "cited_evidence_ids": list(evidence)}
+    out = {"action": action, "ticker": ticker, "target_weight": target,
+           "thesis": "evidence-backed thesis", "thesis_evidence_ids": list(evidence),
+           "invalidation": "guidance cut", "horizon": "weeks", "confidence": 0.7,
+           "cited_evidence_ids": list(evidence)}
+    if action == "buy" and _ACTIVE is not None:
+        snapshot = _ACTIVE.portfolio.snapshot()
+        quote = snapshot.quotes.get(ticker) if snapshot is not None else None
+        out["directional_decision_id"] = entry_decision(
+            _ACTIVE.store, _ACTIVE.clock, _LAST_CONFIG, ticker, target,
+            price=quote.price if quote is not None else 100.0)
+    return out
 
 
 def order_record(store, at, ticker, side, states, *, coid=None):
@@ -131,6 +156,8 @@ def env():
                                stale_seconds=60, now=clock)
     portfolio.refresh()
     validator, engine = engine_with(store, fake, portfolio, config, clock)
+    global _ACTIVE
+    _ACTIVE = SimpleNamespace(store=store, clock=clock, portfolio=portfolio)
     yield store, clock, config, fake, portfolio, validator, engine
     store.close()
 
@@ -330,6 +357,20 @@ def test_overnight_order_counts_on_the_day_it_executes(env):
                                           "actor": "test", "reason": "test"},
                      producer="test", subject=oid, recorded_at=at)
     assert guard.executed_orders_today() == 1
+
+
+def test_budget_counts_only_orders_accepted_before_the_as_of_time(env):
+    store, clock, config, *_ = env
+    early = datetime(2026, 11, 16, 10, 0, tzinfo=ET)
+    late = datetime(2026, 11, 16, 15, 0, tzinfo=ET)
+    order_record(store, early, "NVDA", "buy", ["submitted", "accepted"], coid="early")
+    order_record(store, late, "AMD", "buy", ["submitted", "accepted"], coid="late")
+    noon = datetime(2026, 11, 16, 12, 0, tzinfo=ET)
+    at_close = datetime(2026, 11, 16, 16, 0, tzinfo=ET)
+    replay = CompetitionGuard(store, MarketCalendar(), config, now=lambda: noon)
+    assert replay.executed_orders_today() == 1
+    live = CompetitionGuard(store, MarketCalendar(), config, now=lambda: at_close)
+    assert live.executed_orders_today() == 2
 
 
 def test_entry_rejected_when_daily_cap_reached(env):

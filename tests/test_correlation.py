@@ -9,12 +9,13 @@ import math
 import random
 import statistics
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
 import moomoo_bot.broker.fake as fake_mod
-from helpers import (BASKETS_PATH, DAY, Clock, bar, config_with, fake_session,
-                     real_config, store)
+from helpers import (BASKETS_PATH, DAY, Clock, bar, config_with, entry_decision,
+                     fake_session, real_config, store)
 from moomoo_bot.bars import BarRecorder
 from moomoo_bot.baskets import BasketManager
 from moomoo_bot.broker.fake import FakeBroker
@@ -117,6 +118,15 @@ def evidence_item(st, clock, ticker="NVDA"):
         producer="test", recorded_at=clock() - timedelta(hours=1), subject=f"ev-{ticker}")
 
 
+_ACTIVE = None
+
+
+def set_active(store, clock, config, portfolio):
+    global _ACTIVE
+    _ACTIVE = SimpleNamespace(store=store, clock=clock, config=config,
+                              portfolio=portfolio)
+
+
 def trading_env(env, monkeypatch, tickers=("NVDA", "AMD")):
     """A live validator on the same store, wired to the persisted clusters."""
     clock = env.clock
@@ -131,6 +141,7 @@ def trading_env(env, monkeypatch, tickers=("NVDA", "AMD")):
     validator = ProposalValidator(
         env.store, env.config, portfolio, CAL, now=clock,
         extra_factors=lambda: cluster_factors(env.store, env.config, env.baskets))
+    set_active(env.store, clock, env.config, portfolio)
     return fake, portfolio, validator
 
 
@@ -141,10 +152,17 @@ def seed_position(fake, portfolio, ticker, qty):
 
 
 def proposal(ticker, target, eid, action="buy"):
-    return {"action": action, "ticker": ticker, "target_weight": target,
-            "thesis": "evidence-backed thesis", "thesis_evidence_ids": [eid],
-            "invalidation": "guidance cut", "horizon": "weeks", "confidence": 0.7,
-            "cited_evidence_ids": [eid]}
+    out = {"action": action, "ticker": ticker, "target_weight": target,
+           "thesis": "evidence-backed thesis", "thesis_evidence_ids": [eid],
+           "invalidation": "guidance cut", "horizon": "weeks", "confidence": 0.7,
+           "cited_evidence_ids": [eid]}
+    if action == "buy" and _ACTIVE is not None:
+        snapshot = _ACTIVE.portfolio.snapshot()
+        quote = snapshot.quotes.get(ticker) if snapshot is not None else None
+        out["directional_decision_id"] = entry_decision(
+            _ACTIVE.store, _ACTIVE.clock, _ACTIVE.config, ticker, target,
+            price=quote.price if quote is not None else 100.0)
+    return out
 
 
 # -- returns and Pearson ------------------------------------------------------
@@ -408,8 +426,7 @@ def test_cluster_factors_carry_the_bot_cap_not_the_static_one():
 
 
 def test_dynamic_cluster_cap_binds_through_the_existing_wall(monkeypatch):
-    env = make_env(cfg=config_with(strategy__engine="leaderboard",
-                                   probability__enabled=False))
+    env = make_env(cfg=config_with(probability__directional__contest_cutoff_et="15:30"))
     base = base_returns(60)
     record(env, "NVDA", base)
     record(env, "AMD", with_rho(base, 0.8))
@@ -443,8 +460,7 @@ def test_an_exit_is_never_blocked_by_a_cluster_cap(monkeypatch):
 
 
 def test_without_the_provider_only_the_static_groups_bind(monkeypatch):
-    env = make_env(cfg=config_with(strategy__engine="leaderboard",
-                                   probability__enabled=False))
+    env = make_env(cfg=config_with(probability__directional__contest_cutoff_et="15:30"))
     base = base_returns(60)
     record(env, "NVDA", base)
     record(env, "AMD", with_rho(base, 0.8))
@@ -459,6 +475,7 @@ def test_without_the_provider_only_the_static_groups_bind(monkeypatch):
                                stale_seconds=60, now=clock)
     portfolio.refresh()
     plain = ProposalValidator(env.store, env.config, portfolio, CAL, now=clock)
+    set_active(env.store, clock, env.config, portfolio)
     eid = evidence_item(env.store, clock)
     seed_position(fake, portfolio, "AMD", 5.0)
     assert plain.validate(proposal("NVDA", 0.08, eid), "d1", clock()).approved

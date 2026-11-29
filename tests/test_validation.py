@@ -1,9 +1,11 @@
 """S10 tests: idempotent sizing, factor cap, funded pair, kill switch (§8.1/§9.1)."""
 
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from helpers import entry_decision
 from moomoo_bot.broker.fake import FakeBroker
 import moomoo_bot.broker.fake as fake_mod
 from moomoo_bot.broker.rate_limit import RateLimiter
@@ -37,17 +39,40 @@ def make_config(competition=None, **risk_over):
     risk.update(risk_over)
     values = {"universe": {"tickers": ["NVDA", "AMD", "GOOGL", "MU", "TSLA"]},
               "risk": risk, "state": {"state_stale_seconds": 60},
-              "trading": {"fractional_shares": "auto"}}
+              "trading": {"fractional_shares": "auto"},
+              "broker": {"paper_acc_id": "paper-test"},
+              "probability": {
+                  "session_exit_buffer_minutes": 5,
+                  "directional": {
+                      "strategy_version": "directional-v1",
+                      "model_version": "directional-hist-v1",
+                      "exit_policy": "protective_stop_time_exit_no_target",
+                      "contest_cutoff_et": "15:30",
+                      "decision_ttl_seconds": 900,
+                      "max_validation_drift_bp": 100}}}
     if competition is not None:
         values["competition"] = competition
-    return ConfigSnapshot(values)
+    global _LAST_CONFIG
+    _LAST_CONFIG = ConfigSnapshot(values)
+    return _LAST_CONFIG
+
+
+_LAST_CONFIG = None
+_ACTIVE = None
 
 
 def proposal(ticker="NVDA", target=0.10, action="buy", evidence=()):
-    return {"action": action, "ticker": ticker, "target_weight": target,
-            "thesis": "evidence-backed thesis", "thesis_evidence_ids": list(evidence),
-            "invalidation": "guidance cut", "horizon": "weeks", "confidence": 0.7,
-            "cited_evidence_ids": list(evidence)}
+    out = {"action": action, "ticker": ticker, "target_weight": target,
+           "thesis": "evidence-backed thesis", "thesis_evidence_ids": list(evidence),
+           "invalidation": "guidance cut", "horizon": "weeks", "confidence": 0.7,
+           "cited_evidence_ids": list(evidence)}
+    if action == "buy" and _ACTIVE is not None:
+        snapshot = _ACTIVE.portfolio.snapshot()
+        quote = snapshot.quotes.get(ticker) if snapshot is not None else None
+        out["directional_decision_id"] = entry_decision(
+            _ACTIVE.store, _ACTIVE.clock, _LAST_CONFIG, ticker, target,
+            price=quote.price if quote is not None else 100.0)
+    return out
 
 
 @pytest.fixture
@@ -71,6 +96,8 @@ def env(monkeypatch):
                                      "event_type": "news", "is_official": False},
                        producer="test", recorded_at=clock() - timedelta(hours=1),
                        subject="ev-1")
+    global _ACTIVE
+    _ACTIVE = SimpleNamespace(store=store, clock=clock, portfolio=portfolio)
     yield store, clock, fake, portfolio, validator, eid
     store.close()
 
@@ -79,6 +106,114 @@ def fill(fake, portfolio, ticker, side, qty, price):
     fake.submit_order(OrderRequest(ticker=ticker, side=side, quantity=qty,
                                    order_type="market", client_order_id=f"test-{ticker}-{side}-{qty}"))
     portfolio.refresh()
+
+
+def _buy_proposal(ticker, target, decision_id, evidence=()):
+    return {"action": "buy", "ticker": ticker, "target_weight": target,
+            "thesis": "evidence-backed thesis",
+            "thesis_evidence_ids": list(evidence),
+            "invalidation": "guidance cut", "horizon": "60m", "confidence": 0.6,
+            "cited_evidence_ids": list(evidence),
+            "directional_decision_id": decision_id}
+
+
+def _allocation(store, clock, decision_id, *, target=0.10,
+                validation_result="accepted", action="allocate",
+                size_action="upsize", requested=0.04, horizon=4, stop_bp=150.0,
+                side="long"):
+    return store.append(
+        "portfolio_allocation",
+        {"decision_id": decision_id, "ticker": "NVDA", "side": side,
+         "action": action, "validation_result": validation_result,
+         "size_action": size_action, "target_weight": target,
+         "requested_weight": requested, "max_weight": 0.20,
+         "horizon_bars": horizon, "stop_bp": stop_bp,
+         "deterministic": {"target_weight": requested}},
+        producer="portfolio_manager", subject="NVDA",
+        effective_at=clock(), recorded_at=clock())
+
+
+def test_changed_target_requires_an_accepted_allocation(env):
+    store, clock, fake, portfolio, validator, eid = env
+    decision_id = entry_decision(
+        store, clock, _LAST_CONFIG, "NVDA", 0.10,
+        extra_sizing={"deterministic_target_weight": 0.04})
+    result = validator.validate(
+        _buy_proposal("NVDA", 0.10, decision_id, [eid]), "d1", clock())
+    assert not result.approved
+    assert any("without an accepted portfolio-manager allocation" in reason
+               for reason in result.reasons), result.reasons
+
+
+def test_accepted_allocation_authorizes_the_changed_target(env):
+    store, clock, fake, portfolio, validator, eid = env
+    decision_id = "dec-alloc-accepted"
+    alloc_id = _allocation(store, clock, decision_id)
+    entry_decision(
+        store, clock, _LAST_CONFIG, "NVDA", 0.10,
+        decision_id=decision_id, extra_payload={"allocation_id": alloc_id,
+                                                "horizon_bars": 4,
+                                                "stop_bp": 150.0},
+        extra_sizing={"deterministic_target_weight": 0.04,
+                      "deterministic_allocation_requested_weight": 0.04})
+    result = validator.validate(
+        _buy_proposal("NVDA", 0.10, decision_id, [eid]), "d1", clock())
+    assert result.approved, result.reasons
+
+
+def test_rejected_allocation_never_authorizes_the_target(env):
+    store, clock, fake, portfolio, validator, eid = env
+    decision_id = "dec-alloc-rejected"
+    alloc_id = _allocation(store, clock, decision_id,
+                           validation_result="rejected")
+    entry_decision(
+        store, clock, _LAST_CONFIG, "NVDA", 0.10,
+        decision_id=decision_id, extra_payload={"allocation_id": alloc_id,
+                                                "horizon_bars": 4,
+                                                "stop_bp": 150.0},
+        extra_sizing={"deterministic_target_weight": 0.04,
+                      "deterministic_allocation_requested_weight": 0.04})
+    result = validator.validate(
+        _buy_proposal("NVDA", 0.10, decision_id, [eid]), "d1", clock())
+    assert not result.approved
+    assert any("allocation was not accepted" in reason
+               for reason in result.reasons), result.reasons
+
+
+def test_allocated_weight_mismatch_is_rejected(env):
+    store, clock, fake, portfolio, validator, eid = env
+    decision_id = "dec-alloc-mismatch"
+    alloc_id = _allocation(store, clock, decision_id, target=0.08)
+    entry_decision(
+        store, clock, _LAST_CONFIG, "NVDA", 0.10,
+        decision_id=decision_id, extra_payload={"allocation_id": alloc_id,
+                                                "horizon_bars": 4,
+                                                "stop_bp": 150.0},
+        extra_sizing={"deterministic_target_weight": 0.04,
+                      "deterministic_allocation_requested_weight": 0.04})
+    result = validator.validate(
+        _buy_proposal("NVDA", 0.10, decision_id, [eid]), "d1", clock())
+    assert not result.approved
+    assert any("does not match the proposal" in reason
+               for reason in result.reasons), result.reasons
+
+
+def test_allocation_side_mismatch_is_rejected(env):
+    store, clock, fake, portfolio, validator, eid = env
+    decision_id = "dec-alloc-side"
+    alloc_id = _allocation(store, clock, decision_id, side="short")
+    entry_decision(
+        store, clock, _LAST_CONFIG, "NVDA", 0.10,
+        decision_id=decision_id, extra_payload={"allocation_id": alloc_id,
+                                                "horizon_bars": 4,
+                                                "stop_bp": 150.0},
+        extra_sizing={"deterministic_target_weight": 0.04,
+                      "deterministic_allocation_requested_weight": 0.04})
+    result = validator.validate(
+        _buy_proposal("NVDA", 0.10, decision_id, [eid]), "d1", clock())
+    assert not result.approved
+    assert any("allocation side does not match" in reason
+               for reason in result.reasons), result.reasons
 
 
 def test_target_weight_sizing_idempotent_under_reapply(env):

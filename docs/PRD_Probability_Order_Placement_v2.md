@@ -1,5 +1,11 @@
 # Implementation PRD v2 — Probability-Assignment Order Engine
 
+> **Historical design record (superseded).** The QCA long-bracket entry path
+> described here was replaced by the deterministic directional strategy. The
+> probability forecaster is unregistered, and no entry can be authorized without
+> a stored `entry_decision` from the directional scan. See the
+> [README](../README.md) and [runbook](runbook.md) for current operation.
+
 **Status:** v2 design baseline; implementation and operational acceptance are tracked separately
 
 **Version:** 2.0  

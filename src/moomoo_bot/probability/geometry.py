@@ -130,6 +130,45 @@ def cost_floor_violation(sl_bp: float, cost_snapshot: dict[str, Any],
     return None
 
 
+def build_directional_geometry(bars: Iterable[Bar], config: Any, *,
+                               horizon_bars: int | None = None) -> Geometry | None:
+    """Stop-only geometry for the directional strategy.
+
+    The directional trade has no target: the stop is the same ATR-derived,
+    clamped distance used before, and the exit is the shared four-bar clock.
+    The cost floor is not an entry gate here (EV net of costs is the gate);
+    it is still reported in the cost snapshot for audit.
+    """
+    stats = multi_session_atr(
+        bars, sessions=int(config.get("probability.bracket.atr_sessions", 10)),
+        period_minutes=int(config.get("probability.bar_minutes", 15)))
+    if stats is None:
+        return None
+    sl_atr = float(config.get("probability.bracket.sl_atr", 1.5))
+    min_sl = float(config.get("probability.bracket.min_sl_bp", 100.0))
+    max_sl = float(config.get("probability.bracket.max_sl_bp", 300.0))
+    horizon = int(horizon_bars if horizon_bars is not None
+                  else config.get("probability.directional.horizon_bars", 4))
+    if horizon < 1 or min_sl <= 0 or max_sl < min_sl:
+        raise GeometryError("invalid directional bracket config (horizon/sl bounds)")
+    sl_bp = min(max(sl_atr * stats["atr_pct"] * 100.0, min_sl), max_sl)
+    period = int(config.get("probability.bar_minutes", 15))
+    version = str(config.get(
+        "probability.directional.geometry_version", "directional-atr-stop-v1"))
+    return Geometry(
+        bracket_mode="atr_stop_only", sl_bp=sl_bp, tp_bp=0.0,
+        horizon_bars=horizon, horizon_minutes=horizon * period,
+        reward_risk=0.0, geometry_version=version,
+        geometry_hash=derive_geometry_hash(
+            bracket_mode="atr_stop_only", sl_bp=sl_bp, tp_bp=0.0,
+            horizon_bars=horizon, horizon_minutes=horizon * period,
+            reward_risk=0.0, geometry_version=version),
+        cost_snapshot=cost_snapshot_from_config(config), atr=stats["atr"],
+        atr_pct=stats["atr_pct"], sessions_used=stats["sessions_used"],
+        adjustment_epoch=int(stats["adjustment_epoch"]),
+    )
+
+
 def build_geometry(bars: Iterable[Bar], config: Any, *,
                    bracket_mode: str | None = None,
                    horizon_bars: int | None = None) -> Geometry | None:

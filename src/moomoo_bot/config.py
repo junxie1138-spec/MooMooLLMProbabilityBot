@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "config.yaml"
 DEFAULT_SECRETS_PATH = Path(__file__).resolve().parents[2] / "config" / "secrets.yaml"
 
-STRATEGY_ENGINES = ("probability", "leaderboard")
+STRATEGY_ENGINES = ("probability",)
 
 
 class ConfigError(Exception):
@@ -31,22 +31,16 @@ class ConfigError(Exception):
 
 
 def validate_config(values: dict[str, Any]) -> None:
-    """Cross-field contract (plan S1 · PRD §3.3): exactly one entry mode is
-    active. `strategy.engine` selects it; `probability.enabled` must agree, so
-    probability and the legacy rank-driven entry path can never run together."""
+    """There is one entry strategy. The legacy rank-driven buy path is retired,
+    so the engine must be the directional engine and it must be enabled."""
     strategy = values.get("strategy", {})
-    engine = strategy.get("engine", "leaderboard") if isinstance(strategy, dict) else None
+    engine = strategy.get("engine", "probability") if isinstance(strategy, dict) else None
     if engine not in STRATEGY_ENGINES:
-        raise ConfigError(f"strategy.engine must be one of {STRATEGY_ENGINES}, got {engine!r}")
+        raise ConfigError(f"strategy.engine must be {STRATEGY_ENGINES[0]!r}; the legacy entry path is retired, got {engine!r}")
     probability = values.get("probability", {})
-    enabled = probability.get("enabled", False) if isinstance(probability, dict) else None
-    if not isinstance(enabled, bool):
-        raise ConfigError(f"probability.enabled must be a bool, got {enabled!r}")
-    if (engine == "probability") != enabled:
-        raise ConfigError(
-            "strategy.engine and probability.enabled disagree — probability mode and the "
-            "leaderboard entry path are mutually exclusive (engine=probability requires "
-            "probability.enabled=true; engine=leaderboard requires probability.enabled=false)")
+    enabled = probability.get("enabled", True) if isinstance(probability, dict) else None
+    if enabled is not True:
+        raise ConfigError("probability.enabled must be true; the legacy entry path is retired")
     orchestrator = values.get("orchestrator", {})
     if not isinstance(orchestrator, dict):
         raise ConfigError(f"orchestrator must be a mapping, got {orchestrator!r}")
@@ -77,12 +71,12 @@ def flag_value(value: Any, default: bool = False) -> bool:
 
 
 def research_cycle_enabled(config: "ConfigSnapshot") -> bool:
-    """S8: the discretionary research cycle is off by default in probability
-    mode; an explicit flag wins so re-enabling it is a config flip."""
+    """The discretionary research cycle is off unless explicitly enabled; it
+    can never authorize a buy, which requires a stored directional decision."""
     explicit = config.get("orchestrator.research_cycle.enabled")
     if explicit is not None:
         return bool(explicit)
-    return config.get("strategy.engine", "leaderboard") != "probability"
+    return False
 
 
 def _validate_json_native(node: Any, path: Path) -> None:

@@ -18,16 +18,19 @@ roles:
     tools: []
     enabled: false
   portfolio_manager:
-    skill: portfolio-manager
-    tasks: [assess_threshold, risk_action]
+    skill: portfolio-manager-v2
+    tasks: [assess_threshold, risk_action, allocate, repair]
     tools: []
+  # Retired. The portfolio manager is the single allocation authority; do not
+  # deploy or dispatch this role or allocation would have two owners.
+  portfolio_allocator:
+    skill: portfolio-allocator
+    tasks: []
+    tools: []
+    enabled: false
   research_decision:
     skill: research-decision
     tasks: [propose, revise, repair]
-    tools: []
-  probability_forecaster:
-    skill: probability-forecaster
-    tasks: [forecast, repair]
     tools: []
   critic:
     skill: critic

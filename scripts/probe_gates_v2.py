@@ -282,8 +282,13 @@ def _effective_interval(per_poll: float, refresh: float, configured: float,
     return round(max(configured_interval, per_poll / available), 2)
 
 
+def _uncapped_brackets(cfg) -> int | None:
+    raw = cfg.get("probability.sizing.max_open_brackets", None)
+    return None if raw is None else int(raw)
+
+
 def _config_quote_metrics(cfg) -> dict:
-    max_brackets = int(cfg.get("probability.sizing.max_open_brackets", 3))
+    max_brackets = _uncapped_brackets(cfg)
     tick = max(1.0, float(cfg.get("runtime.tick_seconds", 15)))
     refresh = 4.0 / tick  # portfolio refresh: account, positions, quotes, instruments
     per_poll = 2.0  # one batched quote read + one batched position read
@@ -305,7 +310,7 @@ def run_gates(session: BrokerSession, cfg) -> tuple[list[GateResult], list[str],
     probe_orders: list[dict] = []
     bought: dict[str, float] = {}
     transport = session._t  # burst/cleanup hit the broker, not the wrapper
-    max_brackets = int(cfg.get("probability.sizing.max_open_brackets", 3))
+    max_brackets = _uncapped_brackets(cfg)
     probe_tickers = PROBE_TICKERS
     try:
         held = {p.ticker: p.quantity for p in transport.get_positions()}

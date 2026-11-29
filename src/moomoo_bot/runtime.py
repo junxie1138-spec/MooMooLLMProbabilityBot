@@ -27,6 +27,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -60,9 +61,9 @@ from .measurement import VirtualBook, generate_digest, render_digest
 from .operator import ControlState, OperatorControls, TelegramNotifier, TelegramTransport
 from .orchestrator import EntryPipeline, Orchestrator
 from .portfolio import PortfolioState
+from .probability.allocator import PortfolioAllocator
 from .probability.brackets import BracketManager
-from .probability.forecaster import ForecastRunner
-from .probability.runner import ProbabilityRunner
+from .probability.directional import DirectionalRunner
 from .qca_transport import QcaTransport
 from .ranking import Leaderboard
 from .risk import RiskEngine
@@ -203,13 +204,11 @@ class Runtime:
         self.pipeline = EntryPipeline(store, cfg, self.baskets, self.portfolio,
                                       self.triggers, self.calendar, now=now,
                                       alert=self._alert)
-        # frozen at construction: the validator entry gate is frozen too, so a hot engine flip needs a restart
-        self.probability_mode = cfg.get("strategy.engine", "leaderboard") == "probability"
+        # One entry strategy: the directional decision is the only buy authority.
         self.validator = ProposalValidator(
             store, cfg, self.portfolio, self.calendar, now=now,
             extra_factors=lambda: cluster_factors(store, self.config, self.baskets),
-            entry_gate=(None if self.probability_mode
-                        else self.pipeline.entry_block_reason))
+            entry_gate=None)
         self.execution = ExecutionEngine(
             store, session, self.portfolio, self.validator, self.calendar, cfg,
             now=now, alert=self._alert, operator_confirm=operator_confirm)
@@ -251,29 +250,26 @@ class Runtime:
             control_state=ControlState(), trigger_engine=self.triggers,
             notifier=self.notifier, now=now)
         self.control_state = self.controls.control_state
-        # Probability mode: the single entry path (candidates → forecast →
-        # policy → validated bracket) and the managed watcher. The leaderboard
-        # pipeline stays constructed but never fires in this mode.
-        self.brackets: BracketManager | None = None
-        self.probability_runner: ProbabilityRunner | None = None
-        if self.probability_mode:
-            self.brackets = BracketManager(
-                store, session, self.execution, self.portfolio, self.calendar, cfg,
-                now=now, alert=self._alert)
-            self.probability_runner = ProbabilityRunner(
-                store, self.config, self.calendar, self.portfolio, self.recorder,
-                self.baskets, self.execution, self.validator, self.brackets,
-                ForecastRunner(store, self.config, client=self.client, now=now),
-                controls=self.controls, alert=self._alert, now=now)
-            # risk/operator precedence runs through the bracket aggregate so a
-            # cancel can never leave an untracked leg or double-sell
-            self.risk.exit_preempt = self.brackets.preempt
-            self.controls.bracket_preempt = self.brackets.preempt
-            self.controls.bracket_tickers = lambda: self.brackets.tracked_tickers()
-        if self.probability_mode and research_cycle_enabled(self.config):
-            self._alert("probability mode with orchestrator.research_cycle.enabled=true — "
-                        "the discretionary research cycle will still dispatch agent calls; "
-                        "set it false at cutover")
+        # The single entry path: deterministic directional scan -> validated
+        # decision -> managed bracket. The leaderboard pipeline stays constructed
+        # for ranking/research but never submits a buy.
+        self.brackets = BracketManager(
+            store, session, self.execution, self.portfolio, self.calendar, cfg,
+            now=now, alert=self._alert)
+        self.probability_runner = DirectionalRunner(
+            store, self.config, self.calendar, self.portfolio, self.recorder,
+            self.baskets, self.execution, self.validator, self.brackets,
+            controls=self.controls,
+            allocator=PortfolioAllocator(store, self.client, now=now),
+            alert=self._alert, now=now)
+        # risk/operator precedence runs through the bracket aggregate so a
+        # cancel can never leave an untracked leg or double-sell
+        self.risk.exit_preempt = self.brackets.preempt
+        self.controls.bracket_preempt = self.brackets.preempt
+        self.controls.bracket_tickers = lambda: self.brackets.tracked_tickers()
+        if research_cycle_enabled(self.config):
+            self._alert("orchestrator.research_cycle.enabled=true — the discretionary "
+                        "research cycle will still dispatch agent calls; set it false")
         self.feeds = FeedRunner(
             store, build_connectors(cfg, secrets or Secrets(),
                                     tickers=lambda: self.tickers) if connectors is None
@@ -327,7 +323,7 @@ class Runtime:
         """Adopt basket edits without a restart. Held names stay polled after
         they leave every basket, so exits always have live quotes."""
         snapshot = self.portfolio.snapshot()
-        held = ({p.ticker for p in snapshot.positions if p.quantity > 0}
+        held = ({p.ticker for p in snapshot.positions if p.quantity != 0}
                 if snapshot is not None else set())
         desired = sorted(set(self.config.get("universe.tickers", []))
                          | set(self.baskets.current().tickers()) | held)
@@ -346,7 +342,7 @@ class Runtime:
         if self.arrangement is None:
             return None
         now = now or self._now()
-        held = ({p.ticker for p in snapshot.positions if p.quantity > 0}
+        held = ({p.ticker for p in snapshot.positions if p.quantity != 0}
                 if snapshot is not None else set())
         result = self.arrangement.maybe_run(now=now, held=held)
         if result and result.get("applied"):
@@ -373,10 +369,35 @@ class Runtime:
                         f"({result['apply_error']}) — previous universe kept.")
         return result
 
+    # §8.11 allowlist in the InstrumentInfo vocabulary (`_instrument_type`)
+    ADMITTED_INSTRUMENT_TYPES = frozenset({"stock", "etf"})
+
+    def _admit_screened_equities(self, rows: list[ScreenRow]) -> list[ScreenRow]:
+        """§8.11 by broker fact: the live screen reports no security type at
+        all (verified 2026-11-23), so one batched snapshot resolves every
+        screened ticker. Unknown or missing types fail closed per row; a
+        failed lookup raises so discovery aborts and keeps the prior list."""
+        tickers = sorted({row.ticker for row in rows})
+        if not tickers:
+            return []
+        facts = {info.ticker: info.instrument_type
+                 for info in self.session.get_instrument_info(tickers)}
+        admitted = [replace(row, stock_type=facts[row.ticker].upper())
+                    for row in rows
+                    if facts.get(row.ticker) in self.ADMITTED_INSTRUMENT_TYPES]
+        if len(admitted) < len(rows):
+            log.info("§8.11 allowlist dropped %d/%d screened rows "
+                     "(non-equity or unknown type)", len(rows) - len(admitted), len(rows))
+        return admitted
+
     def maybe_discover(self, *, now: datetime | None = None,
                        snapshot: Any = None) -> dict[str, Any] | None:
         """One screener call per trading day, before the first bar. Rewrites
         only low_vol/high_vol and hot-adopts the result.
+
+        The screen carries no security type on this backend, so one batched
+        instrument snapshot enforces the §8.11 STOCK/ETF allowlist by broker
+        fact before selection.
 
         Never raises: discovery is auxiliary and must not abort a tick that
         still has risk exits to run. A failed or too-thin screen keeps the last
@@ -410,6 +431,7 @@ class Runtime:
                 min_price=min_price, min_market_cap=min_cap,
                 min_turnover_usd=min_turnover,
                 limit=int(cfg.get("discovery.screen_limit", 300)))
+            rows = self._admit_screened_equities(rows)
             current = self.baskets.current()
             rewrite = tuple(cfg.get("discovery.baskets", list(REWRITABLE)))
             fixed = {ticker for name in current.basket_names() if name not in rewrite
@@ -418,7 +440,7 @@ class Runtime:
             for name in rewrite:
                 for ticker in current.baskets.get(name, ()):
                     membership.setdefault(ticker, name)
-            held = ({p.ticker for p in snapshot.positions if p.quantity > 0}
+            held = ({p.ticker for p in snapshot.positions if p.quantity != 0}
                     if snapshot is not None else set())
             result = select_universe(
                 rows, active_names=int(cfg.get("discovery.active_names", 30)),
@@ -434,6 +456,7 @@ class Runtime:
                 self.baskets.reload()
         except Exception as exc:
             self._discovery_retry_at = now + retry
+            log.warning("daily stock scan failed: %s — keeping the previous stock list", exc)
             self._alert(f"Daily stock scan failed ({exc}) — keeping the previous "
                         "stock list.")
             return {"error": str(exc)}
@@ -523,17 +546,9 @@ class Runtime:
         correlation = self.correlation.refresh(self.tickers, now=now)
         rows = self.leaderboard.refresh(now=now, snapshot=snapshot, spreads=self.spreads(),
                                         clusters=correlation.clusters)
-        probability: dict[str, Any] | None = None
-        if self.probability_mode:
-            # the ONLY probability entry path; EntryPipeline never runs here
-            candidates: list[str] = []
-            fired: list[dict[str, Any]] = []
-            if self.probability_runner is not None:
-                probability = self.probability_runner.on_bar_close(rows, now=now)
-                candidates = list(probability["candidates"])
-        else:
-            candidates = []
-            fired = self.pipeline.on_bar_close(now=now)
+        probability = self.probability_runner.on_bar_close(rows, now=now)
+        candidates = list(probability.get("candidates", []))
+        fired: list[dict[str, Any]] = []
         boundary = bar_boundary(now, self.calendar, self.recorder.period_minutes)
         out: dict[str, Any] = {
             "bar_end": to_utc_iso(boundary) if boundary else None,
@@ -690,44 +705,39 @@ class Runtime:
         added = self._sync_universe()
         if added:
             report["universe_added"] = added
+        day = self.calendar.trading_session_date(now)
+        if self._gap_day != day and self.calendar.is_regular_session(now):
+            self._gap_day = day
+            self.triggers.check_gaps(self.tickers)
+        # Protective exits and risk first: no news/QCA/discovery I/O may delay
+        # a managed stop or the bar-close entry scan that follows it.
+        report["risk"] = self.risk.evaluate()
+        if self.probability_runner is not None:
+            # managed watcher: 1s-class poll, internally rate-throttled (S2)
+            report["probability"] = self.probability_runner.on_tick(now=now)
         arrangement = self.maybe_arrange(now=now, snapshot=snapshot)
         if arrangement is not None:
             report["arrangement"] = arrangement
         discovery = self.maybe_discover(now=now, snapshot=snapshot)
         if discovery is not None:
             report["discovery"] = discovery
-        day = self.calendar.trading_session_date(now)
-        if self._gap_day != day and self.calendar.is_regular_session(now):
-            self._gap_day = day
-            self.triggers.check_gaps(self.tickers)
-        # Bar writes first: feed interpretation blocks on LLM agents for minutes,
-        # and a bar close behind it used to stamp bars with the tick-start clock.
         boundary = bar_boundary(now, self.calendar, self.recorder.period_minutes)
-        deferred: datetime | None = None
         if boundary is not None and (self._last_bar is None or boundary > self._last_bar):
-            if self.probability_runner is not None:
-                deferred = boundary   # exits first: never let agent I/O delay managed protection
-            else:
+            # Bars before feed interpretation, which blocks on LLM agents for
+            # minutes; never stamp completed bars with the tick-start clock.
+            try:
                 report["bar_close"] = self.bar_close(now=now)
-                self._last_bar = boundary
+            except Exception as exc:
+                log.exception("bar close failed")
+                self._alert(f"bar close failed: {exc}")
+                report["bar_close"] = {"error": str(exc)}
+            self._last_bar = boundary   # advance even on failure: never retry forever
         if self._feed_due(now):
             report["feeds"] = self.poll_feeds(now=now)
         self.triggers.poll()
         research = research_cycle_enabled(self.config)
         report["reviews"] = self.orchestrator.scheduled_reviews_due() if research else []
         report["horizon_reviews"] = self.orchestrator.horizon_reviews_due() if research else []
-        report["risk"] = self.risk.evaluate()
-        if self.probability_runner is not None:
-            # managed watcher: 1s-class poll, internally rate-throttled (S2)
-            report["probability"] = self.probability_runner.on_tick(now=now)
-        if deferred is not None:
-            try:
-                report["bar_close"] = self.bar_close(now=now)
-            except Exception as exc:
-                log.exception("probability bar close failed")
-                self._alert(f"probability bar close failed: {exc}")
-                report["bar_close"] = {"error": str(exc)}
-            self._last_bar = deferred   # advance even on failure: never retry the same bar forever
         report["cycles"] = self.run_cycles()
         report["orders"] = self.execution.drain()
         self.execution.poll_orders()

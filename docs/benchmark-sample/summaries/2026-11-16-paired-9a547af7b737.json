@@ -1,0 +1,108 @@
+{
+  "arms": {
+    "invalid": {
+      "control": 0,
+      "dreaming": 0
+    },
+    "pending": {
+      "control": 0,
+      "dreaming": 0
+    },
+    "refusals": {
+      "control": 0,
+      "dreaming": 0
+    }
+  },
+  "brier": {
+    "base_rate": {
+      "brier": 0.6116666666666667,
+      "pair_count": 3
+    },
+    "blended": {
+      "brier_control": 0.6520833333333332,
+      "brier_dreaming": 0.5758333333333333,
+      "lift": 0.07625,
+      "pair_count": 3
+    },
+    "brier_control": 0.7050000000000001,
+    "brier_dreaming": 0.555,
+    "lift": 0.15000000000000005,
+    "pair_count": 3,
+    "sum_control": 2.115,
+    "sum_dreaming": 1.665
+  },
+  "counts": {
+    "excluded": 0,
+    "no_treatment": 0,
+    "note_applied": 4,
+    "offline_not_run": 0,
+    "pending_label": 1,
+    "replayable": 4,
+    "selected": 4,
+    "unscorable": 0,
+    "valid_pairs": 3
+  },
+  "coverage_view": {
+    "cases": 3,
+    "label": "coverage-adjusted (no-treatment cases enter as zero lift)",
+    "lift": 0.15000000000000005,
+    "tested_pairs": 3
+  },
+  "decision": {
+    "entries_added": 2,
+    "entries_skipped": 1,
+    "impact_usd": 300.0,
+    "quantified": 3,
+    "size_changed": 0,
+    "unavailable": 1,
+    "unavailable_reasons": {
+      "no_entry; shared_gate_state_unverified": 1
+    }
+  },
+  "exclusions": {},
+  "full_replay": false,
+  "generated_at": "2026-11-23T13:18:18.850725Z",
+  "manifest": {
+    "agent": {
+      "agent_id": "agent_00vz42xrhoidcven7h8h",
+      "agent_version": 1,
+      "model": "efficient",
+      "prompt_version": "v1"
+    },
+    "config_hash": "5f312bf9a6f20194aaef0a42bda344ff2e59b87f0e32b4af5ef3a218e926392d",
+    "cutoff": "2026-11-16T22:00:00.000000Z",
+    "memory_frozen_at": "2026-11-16T09:30:00-05:00",
+    "memory_record_id": "b2385d279061451e90c33b72af845276",
+    "memory_version": 1,
+    "mode": "paired",
+    "prompt_version": "v1",
+    "reproducibility_limits": [
+      "QCA transport exposes no seed or temperature; model sampling is not pinned",
+      "same model identifier and agent version are required, not proven identical"
+    ],
+    "sampling": "all lineage heads on the session",
+    "session_date": "2026-11-16",
+    "simulation": {
+      "arms": "live record + one offline counterfactual",
+      "carryover_positions": false,
+      "fills": "none; labels are the completed long bracket",
+      "pnl": "label realized_r x arm actual_risk_usd, after costs",
+      "token_cost_usd_per_million": null,
+      "unavailable": "reported as null, never zero"
+    },
+    "variant": "paired-9a547af7b737"
+  },
+  "mode": "paired",
+  "note_coverage": 1.0,
+  "offline": {
+    "attempts": 4,
+    "calls": 4,
+    "cost_usd": null,
+    "repair_calls": 0,
+    "tokens": 160
+  },
+  "pair_mode": "paired",
+  "schema_version": 1,
+  "session_date": "2026-11-16",
+  "variant": "paired-9a547af7b737"
+}

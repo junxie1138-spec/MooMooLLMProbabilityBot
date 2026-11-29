@@ -138,7 +138,8 @@ def test_screener_client_accepts_a_bare_payload():
     assert mcp.calls[0][1]["limit"] == 300
 
 
-def test_screener_client_admits_only_stock_and_etf():
+def test_screener_client_drops_only_explicitly_reported_non_equity_types():
+    # live backend reports no type at all (2026-11-23); untyped rows must pass
     items = [_screener_item("US.SONN", "BOND"),
              _screener_item("US.PREFX", "PREFERRED"),
              _screener_item("US.NOTYPE", None),
@@ -148,4 +149,4 @@ def test_screener_client_admits_only_stock_and_etf():
     rows = MoomooMCPClient(mcp, acc_id=1).screen_us_stocks(
         min_price=1.0, min_market_cap=500_000_000.0, min_turnover_usd=20_000_000.0)
     assert [(r.ticker, r.stock_type) for r in rows] == [
-        ("SPY", "ETF"), ("AAPL", "STOCK")]
+        ("NOTYPE", ""), ("SPY", "ETF"), ("AAPL", "STOCK")]

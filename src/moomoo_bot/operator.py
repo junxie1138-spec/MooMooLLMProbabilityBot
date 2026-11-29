@@ -272,7 +272,7 @@ class OperatorControls:
                 "Flatten incomplete: no portfolio data, so positions could not be "
                 "listed or sold. Check the broker connection and retry.", "alert")
             return []
-        tickers = [p.ticker for p in snap.positions if p.quantity > 0]
+        tickers = [p.ticker for p in snap.positions if p.quantity != 0]
         if self.bracket_tickers is not None:
             tickers.extend(t for t in self.bracket_tickers() if t not in tickers)
         exited = []
@@ -289,19 +289,22 @@ class OperatorControls:
                     exited.extend(out.get("decision_id") for out
                                   in preempted["outcomes"] if out.get("decision_id"))
                     continue
-            if pos is None or pos.quantity <= 0:
+            if pos is None or pos.quantity == 0:
                 continue
-            if self._execution.has_pending_exit(ticker):
-                if self._execution.pending_exit_is_fragile(ticker):
-                    # a policy-cancelable sell could leave the position open;
+            exit_side = "sell" if pos.quantity > 0 else "buy"
+            qty = abs(pos.quantity)
+            if self._execution.has_pending_exit(ticker, exit_side):
+                if self._execution.pending_exit_is_fragile(ticker, exit_side):
+                    # a policy-cancelable exit could leave the position open;
                     # cancel it and re-author a preempting flatten exit (§13)
-                    self._execution.cancel_ticker_exits(ticker, reason)
+                    self._execution.cancel_ticker_exits(ticker, reason, exit_side)
                 else:
                     skipped.append(ticker)  # a reliable exit already owns this
                     continue
-            exited.append(self._execution.author_exit(ticker, pos.quantity,
+            exited.append(self._execution.author_exit(ticker, qty,
                                                       priority=priority, reason=reason,
-                                                      producer="operator"))
+                                                      producer="operator",
+                                                      side=exit_side))
         self._execution.drain()
         outcomes = [did for did in exited
                     if current_state(self._store, did) not in ("rejected", "abandoned",

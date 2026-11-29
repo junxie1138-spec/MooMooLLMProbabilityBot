@@ -25,13 +25,14 @@ def test_validate_config_rejects_non_mapping_orchestrator_shapes():
                          "orchestrator": ["research_cycle"]})
 
 
-def test_validate_config_accepts_the_documented_shapes():
+def test_validate_config_accepts_only_the_directional_engine():
     validate_config({})
     validate_config({"orchestrator": {}})
-    validate_config({"strategy": {"engine": "leaderboard"}, "probability": {"enabled": False},
-                     "orchestrator": {"research_cycle": {"enabled": False}}})
     validate_config({"strategy": {"engine": "probability"}, "probability": {"enabled": True},
                      "orchestrator": {"research_cycle": {"enabled": True}}})
+    with pytest.raises(ConfigError, match="legacy entry path is retired"):
+        validate_config({"strategy": {"engine": "leaderboard"},
+                         "probability": {"enabled": False}})
 
 
 def test_loads_all_v11_keys(tmp_path):
@@ -108,50 +109,54 @@ def _write_engine_cfg(path, engine, enabled, tick_seconds=15):
     }), encoding="utf-8")
 
 
-def test_hot_engine_flip_is_rejected_as_restart_only(tmp_path, caplog):
+def test_retired_engine_is_rejected_on_load(tmp_path):
     p = tmp_path / "config.yaml"
     _write_engine_cfg(p, "leaderboard", False)
+    with pytest.raises(ConfigError, match="legacy entry path is retired"):
+        ConfigManager(p)
+
+
+def test_hot_flip_to_the_retired_engine_keeps_last_good(tmp_path, caplog):
+    p = tmp_path / "config.yaml"
+    _write_engine_cfg(p, "probability", True)
     mgr = ConfigManager(p)
     old = mgr.current()
-    assert old.get("strategy.engine") == "leaderboard"
-
     time.sleep(0.01)
-    _write_engine_cfg(p, "probability", True)
+    _write_engine_cfg(p, "leaderboard", False)
     with caplog.at_level(logging.ERROR, logger="moomoo_bot.config"):
         snap = mgr.current()
-    assert snap is old  # same object: every cycle keeps the last good snapshot
-    assert snap.get("strategy.engine") == "leaderboard"
-    assert any("requires a restart" in rec.getMessage() for rec in caplog.records)
+    assert snap is old
+    assert snap.get("strategy.engine") == "probability"
+    assert any("reload failed" in rec.getMessage() for rec in caplog.records)
 
-    caplog.clear()
     assert mgr.current() is old
-    assert not caplog.records  # the rejected edit is not re-read on every call
 
 
-def test_unrelated_edit_after_rejected_flip_still_applies(tmp_path):
+def test_unrelated_edit_cannot_rescue_an_invalid_flip(tmp_path):
     p = tmp_path / "config.yaml"
-    _write_engine_cfg(p, "leaderboard", False, tick_seconds=15)
+    _write_engine_cfg(p, "probability", True, tick_seconds=15)
     mgr = ConfigManager(p)
     assert mgr.current().get("runtime.tick_seconds") == 15
 
     time.sleep(0.01)
-    _write_engine_cfg(p, "probability", True, tick_seconds=15)
-    assert mgr.current().get("strategy.engine") == "leaderboard"
+    _write_engine_cfg(p, "leaderboard", False, tick_seconds=5)
+    assert mgr.current().get("runtime.tick_seconds") == 15
+    assert mgr.current().get("strategy.engine") == "probability"
 
     time.sleep(0.01)
-    # engine back to the live value: the unrelated edit must now take effect
-    _write_engine_cfg(p, "leaderboard", False, tick_seconds=5)
+    _write_engine_cfg(p, "probability", True, tick_seconds=5)
     snap = mgr.current()
     assert snap.get("runtime.tick_seconds") == 5
-    assert snap.get("strategy.engine") == "leaderboard"
+    assert snap.get("strategy.engine") == "probability"
 
 
-def test_restart_picks_up_the_engine_change(tmp_path):
+def test_restart_requires_the_directional_engine(tmp_path):
     p = tmp_path / "config.yaml"
-    _write_engine_cfg(p, "leaderboard", False)
-    assert ConfigManager(p).current().get("strategy.engine") == "leaderboard"
     _write_engine_cfg(p, "probability", True)
     assert ConfigManager(p).current().get("strategy.engine") == "probability"
+    _write_engine_cfg(p, "leaderboard", False)
+    with pytest.raises(ConfigError):
+        ConfigManager(p)
 
 
 def test_invalid_edit_keeps_last_good(tmp_path):

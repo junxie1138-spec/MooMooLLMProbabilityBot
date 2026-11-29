@@ -344,8 +344,10 @@ class RiskEngine:
         snap = self._portfolio.snapshot()
         pos = next((p for p in snap.positions if p.ticker == ticker), None) if snap else None
         held = pos.quantity if pos else 0.0
-        if held <= 0:
+        if held == 0:
             return  # nothing to exit
+        exit_side = "sell" if held > 0 else "buy"
+        held_size = abs(held)
         # one bypass per hard event: the same hard provenance never bypasses twice
         bypass = bool(hard_provenance) and self._hard_acted.get(ticker) != hard_provenance
         # a preempt books any tier as an atomic close, so its caps check must use
@@ -361,11 +363,11 @@ class RiskEngine:
                 self._notify(f"Risk reduce on {ticker} postponed — prices are stale, "
                              "no action taken.")
                 return
-            qty = float(math.floor(held * self._reduce_fraction))
+            qty = float(math.floor(held_size * self._reduce_fraction))
             if qty <= 0:
                 return
         else:  # close
-            qty = held  # stale/outside-session close queues MOO via execution (§9.4)
+            qty = held_size  # stale/outside-session close queues MOO via execution (§9.4)
         provenance = sorted(scores)
         reason = (f"{action}: R={R:.3f} trend={trend} provenance={','.join(provenance)}")
         if self.exit_preempt is not None:
@@ -406,7 +408,7 @@ class RiskEngine:
             # the legacy author_exit path (e.g. a legacy position under
             # leave-until-flat)
         did = self._execution.author_exit(ticker, qty, priority="risk", reason=reason,
-                                          producer="risk_engine")
+                                          producer="risk_engine", side=exit_side)
         self._execution.drain()
         self._last_action[ticker] = now
         self._alerted_tier[ticker] = tier_level
@@ -417,8 +419,9 @@ class RiskEngine:
         else:
             self._closes_today += 1
         cause = ", ".join(p.replace("_", " ") for p in provenance) or "no single source"
+        remaining = held + qty if held < 0 else held - qty
         what = (f"closing {ticker} ({qty:g} shares)" if action == "close"
-                else f"cutting {ticker} from {held:g} to {held - qty:g} shares")
+                else f"cutting {ticker} from {held:g} to {remaining:g} shares")
         summary = (f"{what} — score {R:.2f}, {_trend_text(trend)}, caused by "
                    f"{cause} (decision {did[:8]})")
         if bypass:
@@ -490,7 +493,7 @@ class RiskEngine:
         ceiling = self._competition.rules.max_single_stock_pct
         over = dict(self._competition.over_ceiling_holdings(snap))
         for pos in snap.positions:
-            if pos.quantity <= 0:
+            if pos.quantity == 0:
                 continue
             ticker = pos.ticker
             if ticker not in over:
@@ -553,7 +556,7 @@ class RiskEngine:
         return fired
 
     def _dispatch_pm(self, snap, R: float, event: dict, now: datetime) -> bool:
-        candidates = list(dict.fromkeys([p.ticker for p in snap.positions if p.quantity > 0]
+        candidates = list(dict.fromkeys([p.ticker for p in snap.positions if p.quantity != 0]
                                         + self._tickers))
         context = {"portfolio": {"equity": snap.account.equity, "cash": snap.account.cash,
                                  "positions": [{"ticker": p.ticker, "quantity": p.quantity,

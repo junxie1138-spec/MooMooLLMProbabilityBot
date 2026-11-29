@@ -275,7 +275,11 @@ def test_schema_addition_is_additive_only():
         "plate_registry", "sensor_snapshot", "story_cluster", "story_member",
         "arrangement_run", "arrangement_snapshot", "arrangement_rejection",
         # offline dreaming: runs, proposals, staged/active memory versions
-        "dream_run", "dream_proposal", "dream_memory"}
+        "dream_run", "dream_proposal", "dream_memory",
+        # directional strategy: per-bar scan and idempotent entry intent
+        "directional_scan", "entry_decision",
+        # optional QCA review of a gate-passing entry
+        "portfolio_allocation"}
     st = store()
     for rtype in ("bar", "leaderboard_snapshot", "correlation_snapshot", "digest",
                   "discovery_snapshot"):

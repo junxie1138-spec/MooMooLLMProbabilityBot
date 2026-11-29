@@ -125,7 +125,8 @@ class CompetitionGuard:
         count = 0
         for rec in self._store.query(type="order", limit=100000):
             accepted_at = self._first_executed_at(rec.id)
-            if accepted_at is not None and self._calendar.trading_session_date(accepted_at) == day:
+            if (accepted_at is not None and accepted_at <= now
+                    and self._calendar.trading_session_date(accepted_at) == day):
                 count += 1
         self._count_cache = (day, marker, count)
         return count
@@ -135,12 +136,18 @@ class CompetitionGuard:
 
     # -- position cap -----------------------------------------------------------
 
-    def _live_buy_tickers(self) -> set[str]:
-        """Tickers with a non-terminal buy order resting at the broker. Those
-        will open positions, so they count against the cap before they fill."""
+    def _live_entry_tickers(self) -> set[str]:
+        """Tickers with a non-terminal entry order resting at the broker. Those
+        will open positions, so they count against the cap before they fill.
+        Short entries are sells whose trade aggregate is a short trade."""
+        short_trades = {rec.payload.get("trade_id")
+                        for rec in self._store.query(type="trade", limit=10000)
+                        if rec.payload.get("side") == "sell"}
         out: set[str] = set()
         for rec in self._store.query(type="order", limit=100000):
-            if rec.payload.get("side") != "buy":
+            side = rec.payload.get("side")
+            if side != "buy" and not (side == "sell"
+                                      and rec.payload.get("trade_id") in short_trades):
                 continue
             transitions = self._store.query(type="order_transition", subject=rec.id, limit=10000)
             state = (transitions[0].payload["to_state"] if transitions
@@ -151,12 +158,12 @@ class CompetitionGuard:
         return out
 
     def position_cap_breach(self, ticker: str, snapshot: PortfolioSnapshot) -> bool:
-        """True when buying `ticker` would open a position beyond the cap.
+        """True when trading `ticker` would open a position beyond the cap.
         Adding to an existing holding opens no new position."""
-        held = {p.ticker for p in snapshot.positions if p.quantity > 0}
+        held = {p.ticker for p in snapshot.positions if p.quantity != 0}
         if ticker in held:
             return False
-        return len(held | self._live_buy_tickers()) >= self.rules.max_positions
+        return len(held | self._live_entry_tickers()) >= self.rules.max_positions
 
     # -- single-stock exposure ----------------------------------------------------
 
@@ -166,7 +173,8 @@ class CompetitionGuard:
         if equity <= 0:
             return 1.0
         pos = next((p for p in snapshot.positions if p.ticker == ticker), None)
-        return ((pos.market_val if pos else 0.0) + extra_notional) / equity
+        # absolute exposure: a short position uses just as much of the ceiling
+        return ((abs(pos.market_val) if pos else 0.0) + extra_notional) / equity
 
     def single_stock_breach(self, ticker: str, snapshot: PortfolioSnapshot,
                             extra_notional: float = 0.0) -> bool:
@@ -178,7 +186,7 @@ class CompetitionGuard:
         buys does not cure these — the risk engine must reduce them."""
         return [(p.ticker, self.single_stock_weight(p.ticker, snapshot))
                 for p in snapshot.positions
-                if p.quantity > 0 and self.single_stock_breach(p.ticker, snapshot)]
+                if p.quantity != 0 and self.single_stock_breach(p.ticker, snapshot)]
 
     # -- simulator costs -----------------------------------------------------------
 

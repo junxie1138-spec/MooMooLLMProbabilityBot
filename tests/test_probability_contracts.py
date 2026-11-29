@@ -42,68 +42,53 @@ NOW = "2026-11-16T15:30:00Z"
 
 # -- S1.1 config: engine switch, full v2 block, mutual exclusion ----------------
 
-def test_real_config_ships_the_full_v2_probability_block():
+def test_real_config_ships_the_directional_block():
     snapshot = ConfigManager().current()
+    assert snapshot.get("strategy.engine") == "probability"
+    assert snapshot.get("probability.enabled") is True
     for key in [
         "strategy.engine", "probability.enabled", "probability.bar_minutes",
         "probability.history_bars", "probability.bar_max_age_seconds",
-        "probability.include_extended_hours", "probability.session_exit_buffer_minutes",
-        "probability.candidates.source", "probability.candidates.top_n",
-        "probability.candidates.include_held", "probability.candidates.require_persistence",
-        "probability.candidates.max_forecasts_per_bar",
-        "probability.candidates.basket_priority",
-        "probability.bracket.mode", "probability.bracket.horizon_bars",
-        "probability.bracket.sl_atr", "probability.bracket.reward_risk",
+        "probability.session_exit_buffer_minutes",
+        "probability.bracket.atr_sessions", "probability.bracket.sl_atr",
         "probability.bracket.min_sl_bp", "probability.bracket.max_sl_bp",
-        "probability.bracket.max_cost_r", "probability.bracket.geometry_version",
-        "probability.questions.version", "probability.questions.long_bracket",
-        "probability.questions.direction", "probability.questions.return_distribution",
-        "probability.questions.big_move", "probability.questions.setup_quality",
-        "probability.questions.short_bracket", "probability.questions.mean_reversion",
-        "probability.questions.symmetrize",
-        "probability.forecaster.agent", "probability.forecaster.timeout_seconds",
-        "probability.forecaster.retries", "probability.forecaster.repairs",
-        "probability.forecaster.max_concurrent", "probability.forecaster.max_requests_per_hour",
-        "probability.forecaster.prompt_version", "probability.forecaster.model",
-        "probability.calibration.min_independent_windows",
-        "probability.calibration.min_effective_days", "probability.calibration.prior_w",
-        "probability.calibration.refit_seconds", "probability.calibration.min_new_labels",
-        "probability.calibration.drift_action", "probability.calibration.objective",
-        "probability.calibration.min_model_contribution_r",
-        "probability.calibration.bootstrap", "probability.calibration.bootstrap_samples",
-        "probability.calibration.rolling_days",
-        "probability.policy.min_edge_r", "probability.policy.direction_margin",
-        "probability.policy.require_base_rates",
-        "probability.policy.require_validated_skill",
-        "probability.sizing.risk_per_trade_pct", "probability.sizing.confidence_clip",
-        "probability.sizing.high_volatility_multiplier",
-        "probability.sizing.drawdown_multiplier",
-        "probability.sizing.drawdown_throttle_pct",
-        "probability.sizing.correlation_method", "probability.sizing.max_open_brackets",
-        "probability.sizing.max_entries_per_bar", "probability.sizing.max_entries_per_session",
+        "probability.sizing.risk_per_trade_pct",
+        "probability.sizing.max_open_brackets",
+        "probability.sizing.max_entries_per_bar",
+        "probability.sizing.max_entries_per_session",
         "probability.sizing.max_order_legs_per_session",
-        "probability.sizing.max_notional_usd",
-        "probability.costs.entry_bp", "probability.costs.target_exit_bp",
-        "probability.costs.stop_exit_bp", "probability.costs.time_exit_bp",
-        "probability.costs.measured_min_trades", "probability.costs.refresh_seconds",
-        "probability.labels.same_session_only", "probability.labels.contiguous_only",
-        "probability.labels.exclude_halts", "probability.labels.exclude_missing_bars",
-        "probability.labels.tie_policy", "probability.labels.gap_fill_policy",
-        "probability.labels.adjustment_epoch_required",
-        "probability.execution.protection_mode", "probability.execution.entry_mode",
-        "probability.execution.max_entry_slip_bp",
+        "probability.costs.entry_bp", "probability.costs.stop_exit_bp",
+        "probability.costs.time_exit_bp",
         "probability.execution.managed_exit_interval_seconds",
-        "probability.execution.stop_exit_slip_bp",
-        "probability.execution.exit_chase_step_bp",
-        "probability.execution.exit_chase_max_bp", "probability.execution.time_stop",
-        "probability.execution.allow_overnight_positions",
-        "probability.execution.native_capability_required",
+        "probability.directional.version",
+        "probability.directional.strategy_version",
+        "probability.directional.model_version",
+        "probability.directional.geometry_version",
+        "probability.directional.exit_policy",
+        "probability.directional.contest_cutoff_et",
+        "probability.directional.horizon_bars",
+        "probability.directional.baskets",
+        "probability.directional.instrument_types",
+        "probability.directional.distribution_families",
+        "probability.directional.min_root_windows",
+        "probability.directional.min_root_sessions",
+        "probability.directional.shrink_sessions",
+        "probability.directional.ev_buffer_bp",
+        "probability.directional.max_validation_drift_bp",
+        "probability.directional.decision_ttl_seconds",
+        "probability.directional.short_borrow_bp_per_day",
+        "probability.directional.sizing_confidence",
         "orchestrator.research_cycle.enabled",
     ]:
-        assert snapshot.get(key, "MISSING") != "MISSING", f"missing v2 config key {key}"
+        assert snapshot.get(key, "MISSING") != "MISSING", f"missing config key {key}"
+    for retired in [
+        "probability.candidates", "probability.questions", "probability.forecaster",
+        "probability.calibration", "probability.policy",
+    ]:
+        assert snapshot.get(retired, "MISSING") == "MISSING",             f"retired entry config still present: {retired}"
 
 
-def test_entry_modes_are_mutually_exclusive(tmp_path):
+def test_only_the_directional_engine_is_accepted(tmp_path):
     with pytest.raises(ConfigError):
         validate_config({"strategy": {"engine": "probability"},
                          "probability": {"enabled": False}})
@@ -115,9 +100,7 @@ def test_entry_modes_are_mutually_exclusive(tmp_path):
     with pytest.raises(ConfigError):
         validate_config({"strategy": {"engine": "probability"},
                          "probability": {"enabled": "yes"}})
-    validate_config({"strategy": {"engine": "leaderboard"}, "probability": {"enabled": False}})
     validate_config({"strategy": {"engine": "probability"}, "probability": {"enabled": True}})
-    # keys are optional in minimal configs, which stay leaderboard-only
     validate_config({})
 
     good = tmp_path / "good.yaml"
@@ -132,15 +115,10 @@ def test_entry_modes_are_mutually_exclusive(tmp_path):
         ConfigManager(bad)
 
 
-def test_research_cycle_default_is_off_in_probability_mode():
-    shipped = config_with()
-    assert research_cycle_enabled(shipped) is False  # probability cutover: explicit false
-    unset = config_with(strategy__engine="leaderboard", probability__enabled=False)
-    values = unset.values
+def test_research_cycle_default_is_off():
+    assert research_cycle_enabled(config_with()) is False
+    values = config_with().values
     values.pop("orchestrator")
-    assert research_cycle_enabled(ConfigSnapshot(values)) is True
-    values["strategy"] = {"engine": "probability"}
-    values["probability"] = {"enabled": True}
     assert research_cycle_enabled(ConfigSnapshot(values)) is False
     values["orchestrator"] = {"research_cycle": {"enabled": True}}
     assert research_cycle_enabled(ConfigSnapshot(values)) is True

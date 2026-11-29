@@ -82,6 +82,30 @@ def test_technical_can_cite_supplied_feature_id():
         validate_agent_output("technical_view", examples()["technical_view"], ctx)
 
 
+def test_pm_allocation_example_matches_contract():
+    schema = json.loads((CONTRACTS / "portfolio_allocation.schema.json")
+                        .read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(
+        examples()["portfolio_manager_allocation"])
+    validate_agent_output(
+        "portfolio_manager", examples()["portfolio_manager_allocation"],
+        {"ticker": "NVDA", "evidence": [{"id": "e1"}]}, task="allocate")
+
+
+def test_pm_allocation_no_trade_requires_matching_size_action():
+    raw = examples()["portfolio_manager_allocation"]
+    raw.update(action="no_trade", size_action="downsize",
+               target_weight=0, horizon_bars=0)
+    with pytest.raises(SchemaError):
+        validate_agent_output(
+            "portfolio_manager", raw,
+            {"ticker": "NVDA", "evidence": [{"id": "e1"}]}, task="allocate")
+    raw["size_action"] = "no_trade"
+    validate_agent_output(
+        "portfolio_manager", raw,
+        {"ticker": "NVDA", "evidence": [{"id": "e1"}]}, task="allocate")
+
+
 def test_no_supplied_pm_evidence_means_no_citations():
     raw = examples()["portfolio_manager"]
     raw["evidence_ids"] = []

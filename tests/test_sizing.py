@@ -31,7 +31,7 @@ from moomoo_bot.sizing import (ADD_FLOOR_PERCENTILE, EXIT_REVIEW_PERCENTILE,
                                edge_clears_cost, expected_edge_bps, headrooms,
                                rank_multiplier, size_position, stop_distance_pct)
 from moomoo_bot.validation import ProposalValidator
-from test_correlation import evidence_item, proposal
+from test_correlation import evidence_item, proposal, set_active
 
 CFG = real_config()
 BASKET_MGR = BasketManager(BASKETS_PATH)
@@ -144,7 +144,8 @@ def test_default_headrooms_are_the_shipped_caps():
     rooms = headrooms(ctx(), CFG)
     assert rooms["single_name"] == pytest.approx(0.08)
     assert rooms["bot_position"] == pytest.approx(0.25)
-    assert rooms["cash_floor"] == pytest.approx(0.85)   # all cash, 15% floor
+    assert rooms["cash_floor"] == pytest.approx(0.75)   # all cash, 25% floor
+    assert rooms["total_gross"] == pytest.approx(0.75)  # 75% maximum invested
     assert rooms["basket"] == pytest.approx(0.15)
     assert "sector" not in rooms and "cluster" not in rooms
 
@@ -183,13 +184,24 @@ def test_cluster_members_outside_the_basket_still_bind_the_nav_cap():
 
 
 def test_cash_floor_headroom_goes_negative_below_the_floor():
-    assert headrooms(ctx(cash=17_000.0), CFG)["cash_floor"] == pytest.approx(0.02)
-    assert headrooms(ctx(cash=15_000.0), CFG)["cash_floor"] == pytest.approx(0.0)
-    assert headrooms(ctx(cash=10_000.0), CFG)["cash_floor"] == pytest.approx(-0.05)
+    assert headrooms(ctx(cash=27_000.0), CFG)["cash_floor"] == pytest.approx(0.02)
+    assert headrooms(ctx(cash=25_000.0), CFG)["cash_floor"] == pytest.approx(0.0)
+    assert headrooms(ctx(cash=10_000.0), CFG)["cash_floor"] == pytest.approx(-0.15)
 
 
 def test_zero_equity_has_no_cash_headroom():
-    assert headrooms(ctx(equity=0.0, cash=0.0), CFG)["cash_floor"] == pytest.approx(-0.15)
+    assert headrooms(ctx(equity=0.0, cash=0.0), CFG)["cash_floor"] == pytest.approx(-0.25)
+
+
+def test_total_gross_room_counts_direct_exposure_only():
+    direct = {"SPY": 0.40, "QQQ": 0.20, "NVDA": 0.05}
+    rooms = headrooms(ctx(gross_weight=0.65, current_weight=0.05,
+                          effective_weights=direct), CFG)
+    assert rooms["total_gross"] == pytest.approx(0.10)
+    # look-through would double count the ETFs; direct weights are authoritative
+    assert headrooms(ctx(gross_weight=0.65, current_weight=0.05,
+                         effective_weights=look_through_weights(direct, BASKETS)),
+                     CFG)["total_gross"] == pytest.approx(0.10)
 
 
 def test_duplicate_basket_members_are_counted_once():
@@ -285,7 +297,7 @@ def test_basket_ceiling_binds_and_is_named():
 
 
 def test_cash_floor_binds_and_is_named():
-    decision = size_position(ctx(cash=17_000.0), CFG)
+    decision = size_position(ctx(cash=27_000.0), CFG)
     assert decision.target_weight == pytest.approx(0.02)
     assert decision.binding == "cash_floor"
 
@@ -305,7 +317,7 @@ def test_exhausted_cash_floor_stops_new_risk():
 
 
 def test_the_tightest_cap_wins_when_several_bind():
-    decision = size_position(ctx(cash=16_000.0,                       # room 0.01
+    decision = size_position(ctx(cash=26_000.0,                       # room 0.01
                                  effective_weights={"AMD": 0.06},     # basket room 0.09
                                  cluster="semis", cluster_members=("NVDA", "AMD")), CFG)
     assert decision.binding == "cash_floor"
@@ -564,10 +576,11 @@ def wall_env(monkeypatch, *, cash=100_000.0, config=None, tickers=("NVDA", "AMD"
     session.connect()
     portfolio = PortfolioState(session, st, tickers=list(tickers), stale_seconds=60, now=clock)
     portfolio.refresh()
-    snap_cfg = config or config_with(strategy__engine="leaderboard",
-                                     probability__enabled=False)
+    snap_cfg = config or config_with(
+        probability__directional__contest_cutoff_et="15:30")
     validator = ProposalValidator(st, snap_cfg, portfolio, MarketCalendar(), now=clock,
                                   extra_factors=lambda: cluster_factors(st, snap_cfg, BASKET_MGR))
+    set_active(st, clock, snap_cfg, portfolio)
     eid = evidence_item(st, clock)
     return SimpleNamespace(store=st, clock=clock, fake=fake, portfolio=portfolio,
                            validator=validator, config=snap_cfg, eid=eid)
@@ -629,7 +642,7 @@ def test_the_daily_loss_stop_overrules_a_sized_buy(monkeypatch):
 
 def test_the_kill_switch_overrules_a_sized_buy(monkeypatch):
     env = wall_env(monkeypatch, config=config_with(
-        strategy__engine="leaderboard", probability__enabled=False,
+        probability__directional__contest_cutoff_et="15:30",
         risk__daily_loss_stop_pct=0.5))
     assert env.validator.validate(proposal("NVDA", 0.05, env.eid), "d1", env.clock()).approved
     env.fake._cash = 89_000.0                                   # 11% drawdown
@@ -658,7 +671,7 @@ def test_a_sized_exit_is_never_blocked_by_the_wall(monkeypatch):
 
 def test_competition_single_stock_cap_is_the_outer_bound(monkeypatch):
     # bot caps relaxed past the competition's 40%: the wall must still bind
-    loose = config_with(strategy__engine="leaderboard", probability__enabled=False,
+    loose = config_with(probability__directional__contest_cutoff_et="15:30",
                         leaderboard__caps__single_name_pct=0.60,
                         leaderboard__sizing__max_target_weight=0.60,
                         leaderboard__ceilings__high_vol=0.60,

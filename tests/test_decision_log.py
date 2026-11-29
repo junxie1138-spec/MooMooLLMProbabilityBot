@@ -168,6 +168,17 @@ def test_citation_rejected_by_gate(store):
     assert any("rejected by the evidence gate" in x for x in v)
 
 
+def test_citation_superseded_after_the_decision_start_is_not_flagged(store):
+    t0 = now_utc()
+    start = t0 + timedelta(minutes=10)
+    rid = store.append("feed_item", {"ticker": "NVDA", "title": "as the model saw it"},
+                       producer="p", recorded_at=t0)
+    store.append("feed_item", {"ticker": "NVDA", "title": "later correction"},
+                 producer="p", recorded_at=start + timedelta(minutes=1),
+                 supersedes=rid)
+    assert validate_citations(store, [rid], "NVDA", start) == []
+
+
 def test_citation_recorded_at_equal_start_rejected(store):
     start = now_utc()
     rid = store.append("feed_item", {"ticker": "NVDA", "title": "simultaneous"},

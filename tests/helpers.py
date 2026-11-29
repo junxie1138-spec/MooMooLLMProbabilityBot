@@ -8,6 +8,7 @@ one dotted key without restating the whole block.
 from __future__ import annotations
 
 import random
+import uuid
 from copy import deepcopy
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,9 +18,10 @@ from moomoo_bot.broker.rate_limit import RateLimiter
 from moomoo_bot.broker.session import BrokerSession
 from moomoo_bot.broker.types import Bar
 from moomoo_bot.calendar import MarketCalendar
-from moomoo_bot.clock import ET
+from moomoo_bot.clock import ET, to_utc_iso
 from moomoo_bot.config import ConfigManager, ConfigSnapshot
 from moomoo_bot.store.store import EvidenceStore
+from moomoo_bot.validation import DIRECTIONAL_REQUIRED_GATES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = REPO_ROOT / "config" / "config.yaml"
@@ -102,6 +104,44 @@ def fake_session(fake: FakeBroker | None = None, **kw) -> tuple[BrokerSession, F
 
 def store() -> EvidenceStore:
     return EvidenceStore()
+
+
+def entry_decision(store: EvidenceStore, clock, config: ConfigSnapshot, ticker: str,
+                   target_weight: float, *, price: float = 100.0,
+                   as_of: datetime | None = None, deadline_minutes: int = 60,
+                   status: str = "pending", gates: list[dict] | None = None,
+                   decision_id: str | None = None, action: str = "buy",
+                   extra_sizing: dict | None = None,
+                   extra_payload: dict | None = None) -> str:
+    """A complete stored directional decision, for tests of the shared risk
+    gates. Tests deliberately pass a hand-built decision only where they are
+    not exercising the scan itself."""
+    as_of = as_of or clock()
+    gate_list = gates if gates is not None else [
+        {"gate": name, "status": "passed"} for name in DIRECTIONAL_REQUIRED_GATES]
+    payload = {
+        "decision_id": decision_id or f"dec-test-{uuid.uuid4().hex[:12]}",
+        "scan_id": "scan-test",
+        "ticker": ticker,
+        "action": action,
+        "side": "short" if action == "short" else "long",
+        "status": status,
+        "as_of": to_utc_iso(as_of),
+        "deadline": to_utc_iso(as_of + timedelta(minutes=deadline_minutes)),
+        "account_id": str(config.get("broker.paper_acc_id", "") or ""),
+        "strategy_version": config.get("probability.directional.strategy_version"),
+        "model_version": config.get("probability.directional.model_version"),
+        "exit_policy": config.get("probability.directional.exit_policy"),
+        "config_hash": config.hash,
+        "gates": gate_list,
+        "sizing": {"target_weight": target_weight, **(extra_sizing or {})},
+        "quote_price": price,
+        **{key: value for key, value in (extra_payload or {}).items()
+           if key not in {"decision_id", "sizing"}},
+    }
+    return store.append(
+        "entry_decision", payload, producer="test", subject=ticker,
+        effective_at=as_of, recorded_at=as_of, id=payload["decision_id"])
 
 
 class Clock:

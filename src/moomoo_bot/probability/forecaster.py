@@ -9,7 +9,10 @@ auditable no-action forecast, never silently dropped.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import deque
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -153,6 +156,32 @@ def build_context(request: ForecastRequest, config: Any, *,
     return context
 
 
+def context_fingerprint(context: dict[str, Any]) -> str:
+    """Identity of one rendered prompt context (note block included if present)."""
+    canonical = json.dumps(context, sort_keys=True, separators=(",", ":"), default=str)
+    return "ctx-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+
+
+def input_packet(request: ForecastRequest, config: Any,
+                 base_context: dict[str, Any]) -> dict[str, Any]:
+    """Small audit block an offline replay needs to rebuild this exact prompt.
+
+    Only values already assembled for the live request are copied; the replay
+    re-hashes its rebuilt context against ``context_hash`` before calling.
+    """
+    settings = config.get("agents.probability_forecaster", {}) or {}
+    if not isinstance(settings, Mapping):
+        settings = {}
+    return {
+        "schema_version": 1,
+        "context_hash": context_fingerprint(base_context),
+        "bar_features": dict(request.bar_features),
+        "portfolio": dict(request.portfolio_facts),
+        "config_snapshot": dict(request.config_snapshot),
+        "forecaster_settings": dict(settings),
+    }
+
+
 def recent_evidence(store: EvidenceStore, ticker: str, *, limit: int = 20,
                     now: datetime | None = None,
                     max_age_hours: float = 48.0,
@@ -282,7 +311,11 @@ class ForecastRunner:
             review_notes = select_live_notes(
                 self._memory_snapshot, now=self._now(), basket=request.basket,
                 config=self._config)
-        context = build_context(request, self._config, review_notes=review_notes)
+        # The hash must describe the pre-notes prompt: notes are the benchmark's
+        # only intentional difference between arms.
+        base_context = build_context(request, self._config)
+        context = (base_context if review_notes is None
+                   else {**base_context, "review_notes": review_notes})
         raw: Any = {}
         issues: list[str] = []
         parsed: dict[str, Any] = {}
@@ -360,6 +393,7 @@ class ForecastRunner:
             "reward_risk": request.geometry.reward_risk,
             "adjustment_epoch": request.geometry.adjustment_epoch,
             "session_date": request.session_date,
+            "input_packet": input_packet(request, self._config, base_context),
         }
         payload = Forecast(**payload).to_payload()
         record_id = self._store.append(

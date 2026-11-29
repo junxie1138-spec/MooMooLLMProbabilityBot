@@ -748,7 +748,7 @@ class BarRun:
                 a["sized_target_weight"] < a["agent_target_weight"] for a in anchored),
             "max_entries_per_bar": all(n <= max_new for n in per_bar.values()),
             "cash_floor_held": report.get("min_cash_pct", 1.0) >= float(
-                self.config.get("leaderboard.cash.hard_floor_pct", 0.15)) - 1e-9,
+                self.config.get("leaderboard.cash.hard_floor_pct", 0.25)) - 1e-9,
         }
         # persistence is proven by the ranking record, not the trigger alone
         snaps = [r.payload for r in store.query(type="leaderboard_snapshot", limit=100000)]
@@ -830,7 +830,7 @@ class BarRun:
             "no_overdue_labels": probability["overdue_labels"] == 0,
             "no_buy_fills": not any(f["side"] == "buy" for f in report["fill_detail"]),
             "no_runtime_errors": not report["runtime_errors"],
-            "cash_floor_held": report["min_cash_pct"] >= self.config.get("leaderboard.cash.hard_floor_pct", 0.15) - 1e-9,
+            "cash_floor_held": report["min_cash_pct"] >= self.config.get("leaderboard.cash.hard_floor_pct", 0.25) - 1e-9,
         }
 
     def trace(self, report: dict[str, Any]) -> dict[str, Any]:

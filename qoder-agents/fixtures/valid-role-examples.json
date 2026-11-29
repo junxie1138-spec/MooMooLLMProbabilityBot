@@ -57,6 +57,16 @@
     "abstain": false,
     "abstain_reason": null
   },
+  "portfolio_manager_allocation": {
+    "action": "allocate",
+    "size_action": "downsize",
+    "target_weight": 0.05,
+    "horizon_bars": 4,
+    "rationale": "Net EV clears costs and the cited earnings item supports the long; half the deterministic envelope keeps concentration room.",
+    "cited_evidence_ids": ["e1"],
+    "ticker": "NVDA",
+    "side": "long"
+  },
   "research_decision": {
     "action": "buy",
     "ticker": "NVDA",

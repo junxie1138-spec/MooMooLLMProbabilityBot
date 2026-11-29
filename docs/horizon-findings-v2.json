@@ -1,28 +1,1758 @@
 {
-  "generated_at": "2026-11-18T21:22:11.975796Z",
+  "generated_at": "2026-11-25T10:45:48.711703Z",
   "history_bars_cap": 370,
   "min_independent_windows": 60,
-  "min_effective_days": 20,
+  "min_effective_days": 16,
   "horizons": [
     {
       "horizon_bars": 2,
       "horizon_minutes": 30,
-      "tickers_measured": 0,
-      "tickers_accepted": 0,
-      "independent_windows": 0,
-      "distinct_days": 0,
-      "tickers": {}
+      "tickers_measured": 72,
+      "tickers_accepted": 72,
+      "independent_windows": 21294,
+      "distinct_days": 34,
+      "tickers": {
+        "AAPL": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "ABBV": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "ADI": {
+          "status": "measured",
+          "sl_bp": 168.5773870856736,
+          "tp_bp": 252.8660806285104,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "AMAT": {
+          "status": "measured",
+          "sl_bp": 178.29110697970725,
+          "tp_bp": 267.4366604695609,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "AMD": {
+          "status": "measured",
+          "sl_bp": 258.01311677409626,
+          "tp_bp": 387.0196751611444,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "AMZN": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "ANT": {
+          "status": "measured",
+          "sl_bp": 300.0,
+          "tp_bp": 450.0,
+          "valid_windows": 96,
+          "independent_windows": 48,
+          "distinct_days": 4,
+          "excluded": {
+            "cross_close": 8,
+            "overlap": 48
+          }
+        },
+        "ARM": {
+          "status": "measured",
+          "sl_bp": 227.6165383351863,
+          "tp_bp": 341.42480750277946,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "ASML": {
+          "status": "measured",
+          "sl_bp": 112.05656319845154,
+          "tp_bp": 168.0848447976773,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "AVGO": {
+          "status": "measured",
+          "sl_bp": 160.4912357819543,
+          "tp_bp": 240.73685367293143,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "BRK.B": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "CAT": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "COIN": {
+          "status": "measured",
+          "sl_bp": 178.06173195736304,
+          "tp_bp": 267.09259793604457,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "COST": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "CRWD": {
+          "status": "measured",
+          "sl_bp": 178.74803916561478,
+          "tp_bp": 268.1220587484222,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "CSCO": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "CVX": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "DDOG": {
+          "status": "measured",
+          "sl_bp": 159.95700346073198,
+          "tp_bp": 239.93550519109797,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "DELL": {
+          "status": "measured",
+          "sl_bp": 235.40543347014432,
+          "tp_bp": 353.1081502052165,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "DIA": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "GEV": {
+          "status": "measured",
+          "sl_bp": 142.14286667941266,
+          "tp_bp": 213.21430001911898,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "GOOG": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "GOOGL": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "GS": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "HD": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "INTC": {
+          "status": "measured",
+          "sl_bp": 190.09962801796755,
+          "tp_bp": 285.1494420269513,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "IWM": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "JNJ": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "JPM": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "KLAC": {
+          "status": "measured",
+          "sl_bp": 180.06654258050588,
+          "tp_bp": 270.0998138707588,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "KO": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "LLY": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "LRCX": {
+          "status": "measured",
+          "sl_bp": 178.40719702911287,
+          "tp_bp": 267.61079554366927,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "MA": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "MCD": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "META": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "MRK": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "MRVL": {
+          "status": "measured",
+          "sl_bp": 233.6334124566624,
+          "tp_bp": 350.4501186849936,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "MSFT": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "MU": {
+          "status": "measured",
+          "sl_bp": 215.75401663191758,
+          "tp_bp": 323.63102494787637,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "NEE": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "NET": {
+          "status": "measured",
+          "sl_bp": 181.01280235167076,
+          "tp_bp": 271.51920352750614,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "NFLX": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "NVDA": {
+          "status": "measured",
+          "sl_bp": 166.156653539214,
+          "tp_bp": 249.234980308821,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "ORCL": {
+          "status": "measured",
+          "sl_bp": 146.99068578212038,
+          "tp_bp": 220.48602867318056,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "PANW": {
+          "status": "measured",
+          "sl_bp": 141.8594174600719,
+          "tp_bp": 212.78912619010788,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "PEP": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "PG": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "PLTR": {
+          "status": "measured",
+          "sl_bp": 123.65685759828948,
+          "tp_bp": 185.4852863974342,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "QCOM": {
+          "status": "measured",
+          "sl_bp": 145.40565929735882,
+          "tp_bp": 218.10848894603822,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "QQQ": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "SHOP": {
+          "status": "measured",
+          "sl_bp": 134.0203219428486,
+          "tp_bp": 201.0304829142729,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "SKHY": {
+          "status": "measured",
+          "sl_bp": 183.9589375506614,
+          "tp_bp": 275.9384063259921,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "SMCI": {
+          "status": "measured",
+          "sl_bp": 230.1260028424232,
+          "tp_bp": 345.1890042636348,
+          "valid_windows": 340,
+          "independent_windows": 170,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 30,
+            "overlap": 170
+          }
+        },
+        "SNDK": {
+          "status": "measured",
+          "sl_bp": 300.0,
+          "tp_bp": 450.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "SOXL": {
+          "status": "measured",
+          "sl_bp": 300.0,
+          "tp_bp": 450.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "SPCX": {
+          "status": "measured",
+          "sl_bp": 155.07279368155892,
+          "tp_bp": 232.6091905223384,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "SPY": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "STX": {
+          "status": "measured",
+          "sl_bp": 211.29480058161047,
+          "tp_bp": 316.9422008724157,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "TECL": {
+          "status": "measured",
+          "sl_bp": 300.0,
+          "tp_bp": 450.0,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "TNA": {
+          "status": "measured",
+          "sl_bp": 145.6956725878395,
+          "tp_bp": 218.54350888175927,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "TQQQ": {
+          "status": "measured",
+          "sl_bp": 243.78415074858023,
+          "tp_bp": 365.67622612287033,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "TSLA": {
+          "status": "measured",
+          "sl_bp": 108.07027114444772,
+          "tp_bp": 162.10540671667158,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "TSM": {
+          "status": "measured",
+          "sl_bp": 125.84166377007988,
+          "tp_bp": 188.7624956551198,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "TXN": {
+          "status": "measured",
+          "sl_bp": 142.62130475158656,
+          "tp_bp": 213.93195712737986,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "UNH": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "UPRO": {
+          "status": "measured",
+          "sl_bp": 150.45541379445396,
+          "tp_bp": 225.68312069168093,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "V": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "VTI": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "WDC": {
+          "status": "measured",
+          "sl_bp": 198.10615068723948,
+          "tp_bp": 297.1592260308592,
+          "valid_windows": 388,
+          "independent_windows": 194,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 34,
+            "overlap": 194
+          }
+        },
+        "WMT": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        },
+        "XOM": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 776,
+          "independent_windows": 388,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 388
+          }
+        }
+      }
     },
     {
       "horizon_bars": 4,
       "horizon_minutes": 60,
-      "tickers_measured": 0,
-      "tickers_accepted": 0,
-      "independent_windows": 0,
-      "distinct_days": 0,
-      "tickers": {}
+      "tickers_measured": 72,
+      "tickers_accepted": 72,
+      "independent_windows": 10647,
+      "distinct_days": 34,
+      "tickers": {
+        "AAPL": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "ABBV": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "ADI": {
+          "status": "measured",
+          "sl_bp": 168.5773870856736,
+          "tp_bp": 252.8660806285104,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "AMAT": {
+          "status": "measured",
+          "sl_bp": 178.29110697970725,
+          "tp_bp": 267.4366604695609,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "AMD": {
+          "status": "measured",
+          "sl_bp": 258.01311677409626,
+          "tp_bp": 387.0196751611444,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "AMZN": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "ANT": {
+          "status": "measured",
+          "sl_bp": 300.0,
+          "tp_bp": 450.0,
+          "valid_windows": 88,
+          "independent_windows": 24,
+          "distinct_days": 4,
+          "excluded": {
+            "cross_close": 16,
+            "overlap": 64
+          }
+        },
+        "ARM": {
+          "status": "measured",
+          "sl_bp": 227.6165383351863,
+          "tp_bp": 341.42480750277946,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "ASML": {
+          "status": "measured",
+          "sl_bp": 112.05656319845154,
+          "tp_bp": 168.0848447976773,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "AVGO": {
+          "status": "measured",
+          "sl_bp": 160.4912357819543,
+          "tp_bp": 240.73685367293143,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "BRK.B": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "CAT": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "COIN": {
+          "status": "measured",
+          "sl_bp": 178.06173195736304,
+          "tp_bp": 267.09259793604457,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "COST": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "CRWD": {
+          "status": "measured",
+          "sl_bp": 178.74803916561478,
+          "tp_bp": 268.1220587484222,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "CSCO": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "CVX": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "DDOG": {
+          "status": "measured",
+          "sl_bp": 159.95700346073198,
+          "tp_bp": 239.93550519109797,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "DELL": {
+          "status": "measured",
+          "sl_bp": 235.40543347014432,
+          "tp_bp": 353.1081502052165,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "DIA": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "GEV": {
+          "status": "measured",
+          "sl_bp": 142.14286667941266,
+          "tp_bp": 213.21430001911898,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "GOOG": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "GOOGL": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "GS": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "HD": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "INTC": {
+          "status": "measured",
+          "sl_bp": 190.09962801796755,
+          "tp_bp": 285.1494420269513,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "IWM": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "JNJ": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "JPM": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "KLAC": {
+          "status": "measured",
+          "sl_bp": 180.06654258050588,
+          "tp_bp": 270.0998138707588,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "KO": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "LLY": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "LRCX": {
+          "status": "measured",
+          "sl_bp": 178.40719702911287,
+          "tp_bp": 267.61079554366927,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "MA": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "MCD": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "META": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "MRK": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "MRVL": {
+          "status": "measured",
+          "sl_bp": 233.6334124566624,
+          "tp_bp": 350.4501186849936,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "MSFT": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "MU": {
+          "status": "measured",
+          "sl_bp": 215.75401663191758,
+          "tp_bp": 323.63102494787637,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "NEE": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "NET": {
+          "status": "measured",
+          "sl_bp": 181.01280235167076,
+          "tp_bp": 271.51920352750614,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "NFLX": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "NVDA": {
+          "status": "measured",
+          "sl_bp": 166.156653539214,
+          "tp_bp": 249.234980308821,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "ORCL": {
+          "status": "measured",
+          "sl_bp": 146.99068578212038,
+          "tp_bp": 220.48602867318056,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "PANW": {
+          "status": "measured",
+          "sl_bp": 141.8594174600719,
+          "tp_bp": 212.78912619010788,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "PEP": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "PG": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "PLTR": {
+          "status": "measured",
+          "sl_bp": 123.65685759828948,
+          "tp_bp": 185.4852863974342,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "QCOM": {
+          "status": "measured",
+          "sl_bp": 145.40565929735882,
+          "tp_bp": 218.10848894603822,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "QQQ": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "SHOP": {
+          "status": "measured",
+          "sl_bp": 134.0203219428486,
+          "tp_bp": 201.0304829142729,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "SKHY": {
+          "status": "measured",
+          "sl_bp": 183.9589375506614,
+          "tp_bp": 275.9384063259921,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "SMCI": {
+          "status": "measured",
+          "sl_bp": 230.1260028424232,
+          "tp_bp": 345.1890042636348,
+          "valid_windows": 310,
+          "independent_windows": 85,
+          "distinct_days": 15,
+          "excluded": {
+            "cross_close": 60,
+            "overlap": 225
+          }
+        },
+        "SNDK": {
+          "status": "measured",
+          "sl_bp": 300.0,
+          "tp_bp": 450.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "SOXL": {
+          "status": "measured",
+          "sl_bp": 300.0,
+          "tp_bp": 450.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "SPCX": {
+          "status": "measured",
+          "sl_bp": 155.07279368155892,
+          "tp_bp": 232.6091905223384,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "SPY": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "STX": {
+          "status": "measured",
+          "sl_bp": 211.29480058161047,
+          "tp_bp": 316.9422008724157,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "TECL": {
+          "status": "measured",
+          "sl_bp": 300.0,
+          "tp_bp": 450.0,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "TNA": {
+          "status": "measured",
+          "sl_bp": 145.6956725878395,
+          "tp_bp": 218.54350888175927,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "TQQQ": {
+          "status": "measured",
+          "sl_bp": 243.78415074858023,
+          "tp_bp": 365.67622612287033,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "TSLA": {
+          "status": "measured",
+          "sl_bp": 108.07027114444772,
+          "tp_bp": 162.10540671667158,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "TSM": {
+          "status": "measured",
+          "sl_bp": 125.84166377007988,
+          "tp_bp": 188.7624956551198,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "TXN": {
+          "status": "measured",
+          "sl_bp": 142.62130475158656,
+          "tp_bp": 213.93195712737986,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "UNH": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "UPRO": {
+          "status": "measured",
+          "sl_bp": 150.45541379445396,
+          "tp_bp": 225.68312069168093,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "V": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "VTI": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "WDC": {
+          "status": "measured",
+          "sl_bp": 198.10615068723948,
+          "tp_bp": 297.1592260308592,
+          "valid_windows": 354,
+          "independent_windows": 97,
+          "distinct_days": 17,
+          "excluded": {
+            "cross_close": 68,
+            "overlap": 257
+          }
+        },
+        "WMT": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        },
+        "XOM": {
+          "status": "measured",
+          "sl_bp": 100.0,
+          "tp_bp": 150.0,
+          "valid_windows": 708,
+          "independent_windows": 194,
+          "distinct_days": 34,
+          "excluded": {
+            "cross_close": 136,
+            "overlap": 514
+          }
+        }
+      }
     }
   ],
-  "tickers_with_bars": 0,
-  "store": "/Users/jay/Documents/claude projects/3HornedBull/MooMooLLMProbabilityBot/data/evidence.sqlite3"
+  "tickers_with_bars": 72,
+  "store": "C:\\Users\\aiden\\OneDrive\\Documents\\Work\\MooMooLLMProbabilityBot\\data\\evidence.sqlite3"
 }

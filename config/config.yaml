@@ -3,11 +3,11 @@
 # Every decision snapshots the effective config (hash + values).
 # Secrets live in config/secrets.yaml — NEVER in this file, never in agent context.
 
-# Both entry engines are implemented; the shipped default remains leaderboard.
-# engine=probability requires probability.enabled=true; leaderboard requires false.
-# Review docs/runbook.md before cutover: managed brackets have no broker-side stop.
+# One deterministic entry strategy. The leaderboard still ranks names for the
+# directional scan, but no legacy bracket/forecast entry path is runnable.
+# Review docs/runbook.md before starting: managed brackets have no broker-side stop.
 strategy:
-  engine: probability                 # leaderboard | probability (v2 migration); hot reload rejects a change — restart to switch
+  engine: probability                 # the only supported entry engine
 
 probability:
   enabled: true
@@ -17,16 +17,61 @@ probability:
   include_extended_hours: false
   session_exit_buffer_minutes: 5
 
-  candidates:
-    source: leaderboard               # leaderboard | all
-    top_n: 5                          # per basket
-    include_held: true
-    require_persistence: false
-    max_forecasts_per_bar: 5          # total across baskets
-    basket_priority: [broad_etf, low_vol, high_vol, leveraged]
-    # legacy: held-first, basket priority. overlay: one guaranteed slot per
-    # basket with candidates, the rest by rank/spread/liquidity/readiness.
-    allocation_mode: overlay
+  # Deterministic directional entry (replaces the QCA long-bracket strategy).
+  directional:
+    version: 1
+    strategy_version: directional-v1
+    model_version: directional-hist-v1
+    geometry_version: directional-atr-stop-v1
+    exit_policy: protective_stop_time_exit_no_target
+    # REQUIRED, fail-closed: the contest docs do not publish a cutoff. The
+    # operator must set this HH:MM ET before entries can pass. Exits never use it.
+    contest_cutoff_et: "16:00"
+    horizon_bars: 4
+    # Candidate universe: only tickers classified in baskets.yaml under one of
+    # these baskets (and ranked in it) are scanned. broad_etf/leveraged are
+    # hand-maintained in baskets.yaml; discovery never rewrites them.
+    baskets: [low_vol, high_vol, broad_etf, leveraged]
+    # Instrument types a directional entry may use. Must stay a subset of
+    # competition.eligible_types; both checks must pass. Options, warrants,
+    # futures and unknown types are ranked but never admitted.
+    instrument_types: [stock, etf]
+    # One training distribution per family. Stocks keep the historical
+    # low_vol+high_vol pool; broad and leveraged ETFs train only on their own
+    # windows, so thin ETF history yields INSUFFICIENT_HISTORY instead of
+    # borrowing stock windows. A basket listed in no family is its own family.
+    distribution_families:
+      stock: [low_vol, high_vol]
+      broad_etf: [broad_etf]
+      leveraged: [leveraged]
+    min_root_windows: 60
+    min_root_sessions: 10
+    shrink_sessions: 10
+    ev_buffer_bp: 5.0
+    max_validation_drift_bp: 100
+    decision_ttl_seconds: 900
+    # Shorts enabled 2026-11-27 by operator direction. All three facts are set:
+    # the feature switch, a positive conservative borrow assumption, and the
+    # operator-verified capability flag (no runtime probe was ever placed).
+    shorts_enabled: true
+    short_capability_verified: true
+    short_borrow_bp_per_day: 5.0      # conservative assumption; prorated by held minutes / 390
+
+    sizing_confidence: 0.5            # deterministic neutral: no LLM confidence
+
+  # In-loop portfolio-manager allocation review of an entry that already passed
+  # every deterministic gate. The PM is the single allocation authority and
+  # must approve, downsize, retain, upsize or reject the request inside the
+  # deterministic envelope. Invalid output or a transport failure rejects the
+  # entry; there is no bypass and no fallback buy.
+  allocator:
+    enabled: true
+    allowed_horizons: [4]             # intersected with calibrated horizons (today only 4)
+    max_evidence_records: 12
+    max_evidence_chars: 8000
+    max_request_tokens: 12000
+    max_raw_chars: 20000              # audit cap for the stored raw answer
+    evidence_lookback_hours: 48      # only prior/current evidence for this ticker
 
   bracket:
     mode: atr                         # atr only in v2 first release
@@ -39,46 +84,6 @@ probability:
     max_cost_r: 0.20
     geometry_version: equity-atr-v1
 
-  questions:
-    version: equity-v2.0
-    long_bracket: true
-    direction: true
-    return_distribution: false
-    big_move: false
-    setup_quality: false
-    short_bracket: false
-    mean_reversion: false
-    symmetrize: false
-
-  forecaster:
-    agent: probability_forecaster
-    timeout_seconds: 180
-    retries: 2
-    repairs: 1
-    max_concurrent: 2
-    max_requests_per_hour: 40
-    prompt_version: v1
-    model: default
-
-  calibration:
-    min_independent_windows: 60
-    min_effective_days: 16               # one startup backfill page; scripts/backfill_history.py raises the store to ~30 sessions
-    prior_w: 0.5
-    refit_seconds: 900
-    min_new_labels: 20
-    drift_action: base                # base | pause | alert
-    objective: llm_skill              # llm_skill | base_rate
-    min_model_contribution_r: 0.02
-    bootstrap: day_clustered
-    bootstrap_samples: 400
-    rolling_days: 60
-
-  policy:
-    min_edge_r: 0.15
-    direction_margin: 0.03
-    require_base_rates: true
-    require_validated_skill: false    # enable only after effective-day gate
-
   sizing:
     risk_per_trade_pct: 0.35
     confidence_clip: [0.5, 1.5]
@@ -86,7 +91,9 @@ probability:
     drawdown_multiplier: 0.5         # reads the equity_peak record the kill switch uses
     drawdown_throttle_pct: 0.01
     correlation_method: positive_same_side_rho
-    max_open_brackets: 3
+    # null = no concurrency count cap. The 75% total / basket ceilings still
+    # bound gross exposure; an explicit integer restores the hard count cap.
+    max_open_brackets: null
     max_entries_per_bar: 1
     max_entries_per_session: 10
     max_order_legs_per_session: 40
@@ -122,16 +129,6 @@ probability:
     allow_overnight_positions: false
     native_capability_required: true
 
-  cutover:
-    # Operator decision (Jay, 2026-11-19, PRD §19 #5): legacy leaderboard
-    # positions are NEVER adopted; probability entries in a ticker holding a
-    # legacy position stay blocked until it is flat. Shipped engine stays
-    # leaderboard until the S2 live gates clear; flipping to probability is a
-    # separate operator step that sets all THREE keys: strategy.engine:
-    # probability, probability.enabled: true, orchestrator.research_cycle.enabled:
-    # false (the discretionary research cycle must be off in probability mode).
-    legacy_position: leave_until_flat
-
   # Offline dream review (scripts/dream.py): report-only by default. Approved
   # notes are inert unless live.enabled is separately set true; notes never
   # change probabilities, calibration, policy, sizing, or orders.
@@ -153,8 +150,8 @@ probability:
 
 orchestrator:
   research_cycle:
-    # Explicit true preserves the legacy cycle; set false at probability cutover.
-    # Advisory cycles cannot authorize probability-mode buys.
+    # Advisory research only; it cannot authorize a buy. Keep off unless an
+    # operator explicitly wants the discretionary cycle.
     enabled: false
 
 market:
@@ -563,7 +560,7 @@ leaderboard:
 
   cash:
     target_pct: 0.25                  # aim to keep a quarter in cash
-    hard_floor_pct: 0.15              # invariant: never below this
+    hard_floor_pct: 0.25              # enforced: never invest more than 75% of equity
 
   # Base score = weighted mean of conformity and momentum only (weights
   # renormalize, so these normalize to 1). News is deliberately not a weighted
@@ -642,6 +639,7 @@ leaderboard:
 
   caps:                               # all tighter than the competition wall
     single_name_pct: 0.08             # working cap (competition allows 0.40)
+    total_gross_pct: 0.75             # total invested equity; the rest stays in cash
     cluster_nav_pct: 0.10
     cluster_basket_fraction: 0.60     # cluster <= 60% of its basket's budget
     sector_nav_pct: 0.25              # also wired into risk.factor_groups enforcement
@@ -706,17 +704,20 @@ agents:                               # IDs/versions are public metadata; creden
   news_macro_analyst: {agent_id: agent_00vz42x05srnktojfdlc, agent_version: 1, model: efficient, prompt_version: v1}
   fundamental_analyst: {agent_id: agent_00vz42x4lm6m8aj26cxc, agent_version: 1, model: efficient, prompt_version: v1}
   technical_view: {enabled: false, agent_id: agent_00vz42x9dx05ctxej474, agent_version: 1, model: efficient, prompt_version: v1}
-  portfolio_manager: {agent_id: agent_00vz42xdh93pcx21lpb1, agent_version: 1, model: efficient, prompt_version: v1}
+  # Single allocation authority: threshold reviews, risk-action notices and the
+  # in-loop entry allocation review all dispatch to this agent. The separate
+  # `portfolio_allocator` role is retired; do not dispatch allocation to it.
+  portfolio_manager: {agent_id: agent_00woctu254o3k1ut7paw, agent_version: 3, model: efficient, prompt_version: portfolio-manager-v2}
   research_decision: {agent_id: agent_00vz42xhzk5j5102kg6q, agent_version: 1, model: efficient, prompt_version: v1}
-  probability_forecaster: {agent_id: agent_00vz42xrhoidcven7h8h, agent_version: 1, model: efficient, prompt_version: v1}
   # revise_min_severity: run the one revision only when the critic's severity
   # reaches this bar, it recommends revision, or it names contradictory evidence.
   critic: {scope: exposure_changing, agent_id: agent_00vz42xn4ctfkaesoxgy, agent_version: 1,
            model: efficient, prompt_version: v1, revise_min_severity: 0.6}
-  # Offline-only reviewer (scripts/dream.py). Register qoder-agents/dream-reviewer
-  # in QCA, then fill agent_id; leave unset to keep dreaming unable to dispatch.
-  dream_reviewer: {agent_id: null, agent_version: 1, model: efficient,
-                   prompt_version: dream-review-v1, enabled: false}
+  # Offline-only reviewer (scripts/dream.py). Registered in QCA as
+  # moomoo-dream-reviewer; enabling only permits manual offline runs, not live
+  # injection (probability.dreaming.live.enabled stays false).
+  dream_reviewer: {agent_id: agent_00wdi0npw7shswdsgzb8, agent_version: 1,
+                   model: efficient, prompt_version: dream-review-v1, enabled: true}
 
 store:
   path: data/evidence.sqlite3

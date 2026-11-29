@@ -8,7 +8,8 @@ agents:
   news_macro_analyst: {agent_id: null, agent_version: 1, model: default, prompt_version: v1}
   fundamental_analyst: {agent_id: null, agent_version: 1, model: default, prompt_version: v1}
   technical_view: {enabled: false, agent_id: null, agent_version: 1, model: default, prompt_version: v1}
-  portfolio_manager: {agent_id: null, agent_version: 1, model: default, prompt_version: v1}
+  # Single allocation authority. The retired `portfolio_allocator` role is
+  # intentionally absent; do not re-add it or allocation gains a second owner.
+  portfolio_manager: {agent_id: agent_00woctu254o3k1ut7paw, agent_version: 2, model: efficient, prompt_version: portfolio-manager-v2}
   research_decision: {agent_id: null, agent_version: 1, model: default, prompt_version: v1}
-  probability_forecaster: {agent_id: null, agent_version: 1, model: default, prompt_version: v1}
   critic: {scope: exposure_changing, agent_id: null, agent_version: 1, model: default, prompt_version: v1}

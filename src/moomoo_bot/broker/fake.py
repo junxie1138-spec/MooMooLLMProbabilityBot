@@ -44,6 +44,7 @@ class FakeBroker:
         supports_modify: bool = True,
         instruments: dict[str, dict] | None = None,
         spread_bps: float = 5.0,
+        allow_short: bool = False,
         now=None,
     ):
         self._cash = cash
@@ -65,6 +66,9 @@ class FakeBroker:
         self._bars: dict[str, list[Bar]] = {}
         self._books: dict[str, tuple[float | None, float | None]] = {}
         self.spread_bps = spread_bps
+        # Paper shorting must be explicitly enabled; the default fake rejects
+        # naked sells exactly like the current live capability.
+        self.allow_short = allow_short
         self.kline_fails = False
         self.order_book_fails = False
         self.index_fails = False
@@ -316,23 +320,47 @@ class FakeBroker:
         notional = price * req.quantity
         fee = self.fee_per_order if self.reports_fees else 0.0
         if req.side == "buy":
-            if notional + fee > self._cash:
-                order["state"] = "rejected"
-                return
-            self._cash -= notional + fee
-            pos = self._positions.setdefault(req.ticker, {"qty": 0.0, "cost": 0.0})
-            total_cost = pos["cost"] * pos["qty"] + notional
-            pos["qty"] += req.quantity
-            pos["cost"] = total_cost / pos["qty"]
+            pos = self._positions.get(req.ticker)
+            if pos is not None and pos["qty"] < 0:
+                # buy-to-cover: never cross zero into a long
+                if req.quantity > -pos["qty"] or notional + fee > self._cash:
+                    order["state"] = "rejected"
+                    return
+                self._cash -= notional + fee
+                pos["qty"] += req.quantity
+                if pos["qty"] == 0:
+                    del self._positions[req.ticker]
+            else:
+                if notional + fee > self._cash:
+                    order["state"] = "rejected"
+                    return
+                self._cash -= notional + fee
+                pos = self._positions.setdefault(req.ticker, {"qty": 0.0, "cost": 0.0})
+                total_cost = pos["cost"] * pos["qty"] + notional
+                pos["qty"] += req.quantity
+                pos["cost"] = total_cost / pos["qty"]
         else:
             pos = self._positions.get(req.ticker)
-            if pos is None or pos["qty"] < req.quantity:
+            if pos is None and self.allow_short:
+                pos = self._positions.setdefault(req.ticker, {"qty": 0.0, "cost": 0.0})
+            if pos is None or (pos["qty"] > 0 and pos["qty"] < req.quantity) \
+                    or (pos["qty"] < 0 and not self.allow_short):
+                # a long position cannot be oversold; a short needs an explicit
+                # paper-shorting capability, and no sell may flip a long short
                 order["state"] = "rejected"
                 return
-            pos["qty"] -= req.quantity
+            if pos["qty"] > 0:
+                pos["qty"] -= req.quantity
+                if pos["qty"] == 0:
+                    del self._positions[req.ticker]
+            else:
+                # sell-to-open or add to a short: proceeds are credited, and
+                # avg_cost tracks the average entry price of the short
+                old_short = -pos["qty"]
+                new_qty = pos["qty"] - req.quantity
+                pos["cost"] = (pos["cost"] * old_short + notional) / (-new_qty)
+                pos["qty"] = new_qty
             self._cash += notional - fee
-            if pos["qty"] == 0:
-                del self._positions[req.ticker]
         order["state"] = "filled"
         order["filled_qty"] = req.quantity
         order["avg_fill_price"] = price
@@ -364,22 +392,49 @@ class FakeBroker:
             raise BrokerError("partial fill must leave a remainder")
         price = self._prices[req.ticker]
         notional = price * qty
+        remaining = req.quantity - order["filled_qty"]
         if req.side == "buy":
-            if notional > self._cash:
-                raise BrokerError("insufficient cash for partial fill")
-            self._cash -= notional
-            pos = self._positions.setdefault(req.ticker, {"qty": 0.0, "cost": 0.0})
-            total_cost = pos["cost"] * pos["qty"] + notional
-            pos["qty"] += qty
-            pos["cost"] = total_cost / pos["qty"]
+            pos = self._positions.get(req.ticker)
+            if pos is not None and pos["qty"] < 0:
+                # buy-to-cover: mirror _fill, the order may never exceed the
+                # short (a remainder left after crossing zero would flip long)
+                if remaining > -pos["qty"] or notional > self._cash:
+                    raise BrokerError("cover exceeds the short position")
+                self._cash -= notional
+                pos["qty"] += qty
+                if pos["qty"] == 0:
+                    del self._positions[req.ticker]
+            else:
+                if notional > self._cash:
+                    raise BrokerError("insufficient cash for partial fill")
+                self._cash -= notional
+                pos = self._positions.setdefault(
+                    req.ticker, {"qty": 0.0, "cost": 0.0})
+                total_cost = pos["cost"] * pos["qty"] + notional
+                pos["qty"] += qty
+                pos["cost"] = total_cost / pos["qty"]
         else:
             pos = self._positions.get(req.ticker)
-            if pos is None or pos["qty"] < qty:
+            if pos is None and self.allow_short:
+                pos = self._positions.setdefault(
+                    req.ticker, {"qty": 0.0, "cost": 0.0})
+            if pos is None or (pos["qty"] > 0 and remaining > pos["qty"]) \
+                    or (pos["qty"] < 0 and not self.allow_short):
+                # no sell may oversell a long into a short without the explicit
+                # paper-shorting capability, mirroring _fill
                 raise BrokerError("insufficient position for partial fill")
-            pos["qty"] -= qty
+            if pos["qty"] > 0:
+                pos["qty"] -= qty
+                if pos["qty"] == 0:
+                    del self._positions[req.ticker]
+            else:
+                # sell-to-open or add to a short: proceeds are credited, and
+                # avg_cost tracks the average entry price of the short
+                old_short = -pos["qty"]
+                new_qty = pos["qty"] - qty
+                pos["cost"] = (pos["cost"] * old_short + notional) / (-new_qty)
+                pos["qty"] = new_qty
             self._cash += notional
-            if pos["qty"] == 0:
-                del self._positions[req.ticker]
         prev_qty = order["filled_qty"]
         order["avg_fill_price"] = ((order["avg_fill_price"] or 0.0) * prev_qty
                                    + price * qty) / (prev_qty + qty)

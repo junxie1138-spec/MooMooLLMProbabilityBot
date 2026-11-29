@@ -1409,7 +1409,8 @@ def load_dream_cli():
 def test_cli_client_refuses_dispatch_unless_reviewer_is_enabled():
     cli = load_dream_cli()
     with pytest.raises(SystemExit) as excinfo:
-        cli._client(config_with(), "secrets-that-do-not-exist.yaml")
+        cli._client(config_with(agents__dream_reviewer__enabled=False),
+                    "secrets-that-do-not-exist.yaml")
     message = str(excinfo.value)
     assert "agents.dream_reviewer.enabled: true" in message
     assert "agents.dream_reviewer.agent_id" in message

@@ -9,6 +9,7 @@ run and the bar-replay harness drive.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from dataclasses import replace
 from datetime import timedelta, timezone
@@ -138,10 +139,9 @@ def make_runtime(env, **over):
 
 
 def leaderboard_config(**overrides):
-    """The shipped engine is probability mode; these tests pin the leaderboard
-    wiring that stays constructed but never fires there."""
-    return config_with(strategy__engine="leaderboard", probability__enabled=False,
-                       orchestrator__research_cycle__enabled=True,
+    """The leaderboard stays constructed for ranking, but buys have one
+    authority: the stored directional decision."""
+    return config_with(orchestrator__research_cycle__enabled=True,
                        universe__tickers=TICKERS, **overrides)
 
 
@@ -314,9 +314,9 @@ def test_tick_order_runs_risk_before_cycles_and_orders(env):
     rt.tick()
     assert seen.index("risk") < seen.index("orders")
     assert seen.index("bar_close") < seen.index("run_cycles")
-    # probability mode defers the bar write behind feed interpretation so the
-    # risk/exits pass always precedes the agent-heavy bar close
-    assert seen.index("poll_feeds") < seen.index("risk") < seen.index("bar_close")
+    # exits and the entry scan precede feed interpretation and LLM cycles
+    assert seen.index("risk") < seen.index("bar_close") < seen.index("poll_feeds")
+    assert seen.index("bar_close") < seen.index("run_cycles")
 
 
 def test_daily_features_written_only_at_the_closing_bar(env):
@@ -465,29 +465,6 @@ def test_runtime_polls_every_ranked_name_not_just_the_research_universe(env):
 
 
 # -- gates still bind in the live wiring -----------------------------------------
-
-
-def test_entry_gate_refuses_an_unconfirmed_rank(env):
-    rt = make_runtime(env, config=leaderboard_config())
-    rt.start()
-    for ticker in ("NVDA", "AMD"):
-        add_news(env.store, f"{ticker} earnings beat revenue estimates", ticker=ticker,
-                 now=env.clock() - timedelta(minutes=1))
-    rt.bar_close()  # first scored bar: persistence 1, so nothing is entry-ready
-    rows = {r.ticker: r for r in latest_rows(env.store, TICKERS)}
-    leader = next(r for r in rows.values() if r.rank == 1 and r.basket == "high_vol")
-    assert leader.entry_ready is False
-    rt.triggers.request_cycle(leader.ticker, {
-        "kind": "leaderboard_entry", "ticker": leader.ticker, "bar_end": leader.bar_end,
-        "rank": leader.rank, "percentile": leader.percentile, "target_weight": 0.05},
-        lane="slow")
-    assert rt.run_cycles()
-    decisions = env.store.query(type="decision", limit=10)
-    assert len(decisions) == 1
-    assert current_state(env.store, decisions[0].id) == "abandoned"
-    transition = env.store.query(type="decision_transition", subject=decisions[0].id, limit=20)[0]
-    assert "consecutive" in transition.payload["reason"]
-    assert env.fake.submit_count == 0
 
 
 def test_cycle_budget_stops_after_the_first_cycle(env):
@@ -786,10 +763,7 @@ def probability_config(**over):
         strategy__engine="probability", probability__enabled=True,
         orchestrator__research_cycle__enabled=False,
         universe__tickers=TICKERS,
-        probability__calibration__min_independent_windows=3,
-        probability__calibration__min_effective_days=1,
-        probability__calibration__objective="base_rate",
-        probability__policy__min_edge_r=0.05,
+        probability__directional__contest_cutoff_et="15:30",
     )
     base.update(over)
     return config_with(**base)
@@ -845,7 +819,7 @@ def probability_env(tmp_path, monkeypatch, *, config=None):
     return env
 
 
-def test_hot_engine_flip_keeps_the_probability_entry_path(tmp_path, monkeypatch):
+def test_hot_engine_flip_is_rejected_and_the_entry_path_stays_closed(tmp_path, monkeypatch):
     clock = Clock(DAY.replace(hour=10, minute=0))
     monkeypatch.setattr(fake_mod, "now_utc", clock)
     values = probability_config().values
@@ -868,19 +842,17 @@ def test_hot_engine_flip_keeps_the_probability_entry_path(tmp_path, monkeypatch)
                  baskets=BasketManager(baskets_path), client=client, connectors={},
                  now=clock, alert=lambda m: None, http_get=lambda *a, **k: b"")
     rt.start()
-    assert rt.probability_mode is True
     assert rt.validator._entry_gate is None
 
-    # operator hot-flips to leaderboard — a valid config on its own, but the
-    # engine is restart-only: the rejected edit never reaches the live runtime
+    # there is no second engine to hot-flip to: the retired engine is rejected
+    # and the live snapshot keeps the directional authority
     values["strategy"]["engine"] = "leaderboard"
     values["probability"]["enabled"] = False
     path.write_text(yaml.safe_dump(values), encoding="utf-8")
     stat = path.stat()
     os.utime(path, (stat.st_atime + 10, stat.st_mtime + 10))
-    assert rt.config.get("strategy.engine") == "probability"  # flip rejected until restart
-    assert rt.probability_mode is True
-    assert rt.validator._entry_gate is None  # a rank gate never appeared mid-session
+    assert rt.config.get("strategy.engine") == "probability"
+    assert rt.validator._entry_gate is None
 
     # the agent entry path stays closed: a buy proposal with no forecast binding
     # is rejected exactly as it was before the flip
@@ -891,7 +863,7 @@ def test_hot_engine_flip_keeps_the_probability_entry_path(tmp_path, monkeypatch)
                  "reference_price": 100.0}
     verdict = rt.validator.validate(agent_buy, "hot-flip-agent-buy", clock())
     assert verdict.approved is False
-    assert any("probability_forecast_id" in reason for reason in verdict.reasons)
+    assert any("directional_decision_id" in reason for reason in verdict.reasons)
 
     report = rt.tick(now=clock())
     bar = report["bar_close"]
@@ -910,11 +882,11 @@ def test_bracket_preempt_wiring_is_pinned_in_probability_mode(tmp_path, monkeypa
     env.store.close()
 
 
-def test_no_bracket_preempt_wiring_in_leaderboard_mode(env):
+def test_bracket_preempt_is_always_wired(env):
     rt = make_runtime(env, config=leaderboard_config())
-    assert rt.brackets is None
-    assert rt.risk.exit_preempt is None
-    assert rt.controls.bracket_preempt is None
+    assert rt.brackets is not None
+    assert callable(rt.risk.exit_preempt)
+    assert rt.controls.bracket_preempt == rt.risk.exit_preempt
 
 
 def test_probability_tick_manages_exits_before_the_bar_close_and_never_retries_it(
@@ -942,7 +914,7 @@ def test_probability_tick_manages_exits_before_the_bar_close_and_never_retries_i
     assert seen.index("risk") < seen.index("bar_close")
     assert seen.index("watch") < seen.index("bar_close")
     assert rt._last_bar == DAY.replace(hour=10, minute=0)
-    assert any("probability bar close failed" in a for a in env.alerts)
+    assert any("bar close failed" in a for a in env.alerts)
     assert len(close_calls) == 1
     env.clock.advance(minutes=1)
     second = rt.tick(now=env.clock())
@@ -1003,21 +975,36 @@ def test_broker_market_state_is_memoized_per_clock_instant(env):
     assert len(calls) == 2  # another date never reaches the broker
 
 
-def test_probability_mode_alerts_when_the_research_cycle_is_left_enabled(tmp_path, monkeypatch):
-    env = probability_env(tmp_path, monkeypatch,
-                          config=probability_config(
-                              orchestrator__research_cycle__enabled=True))
-    assert any("research_cycle.enabled=true" in a and "cutover" in a
-               for a in env.alerts)
-
-
-def test_bracket_tickers_hook_is_wired_only_in_probability_mode(env):
+def test_bracket_tickers_hook_is_always_wired(env):
     leaderboard = make_runtime(env, config=leaderboard_config())
-    assert leaderboard.controls.bracket_tickers is None  # leaderboard: no brackets
+    assert callable(leaderboard.controls.bracket_tickers)
     hook = env.runtime.controls.bracket_tickers
     assert callable(hook)
     env.runtime.brackets.tracked_tickers = lambda: ["NVDA"]
     assert hook() == ["NVDA"]
+
+
+def test_bar_replay_report_returns_engine_probability_without_probability_mode(caplog):
+    from moomoo_bot.replay import BarReplay
+
+    cfg = probability_config(universe__tickers=["NVDA", "SPY"])
+    bars = {"NVDA": session_bars("NVDA", DAY, start=100.0, wiggle=0.01),
+            "SPY": session_bars("SPY", DAY, start=500.0, wiggle=0.01)}
+    replay = BarReplay(bars, config=cfg)
+    try:
+        # The cutover deleted Runtime.probability_mode; if report() ever reads
+        # it again, the run below fails with AttributeError.
+        assert not hasattr(replay.runtime, "probability_mode")
+        with caplog.at_level(logging.ERROR):
+            report = replay.run()
+    finally:
+        replay.close()
+    assert report["engine"] == "probability"
+    probability = report["probability"]
+    assert isinstance(probability, dict) and probability
+    assert "forecasts" in probability and "trades" in probability
+    assert "protection" in probability
+    assert report["bars"] > 0
 
 
 # -- universe discovery -------------------------------------------------------------
@@ -1028,6 +1015,8 @@ def test_discovery_rewrites_baskets_and_adopts_names(env):
             ScreenRow("XYZ", turnover_usd=8e9, range_pct=3.5),
             ScreenRow("NVDA", turnover_usd=7e9, range_pct=3.0),
             ScreenRow("KO", turnover_usd=6e9, range_pct=0.8)]
+    for ticker in ("AAPL", "XYZ", "KO"):
+        env.fake.set_price(ticker, 100.0)  # broker facts resolve these as stocks
     cfg = config_with(universe__tickers=TICKERS, discovery__active_names=3,
                       discovery__min_candidates=3)
     rt = make_runtime(env, config=cfg, screener=lambda **kw: rows)
@@ -1048,6 +1037,7 @@ def test_discovery_rewrites_baskets_and_adopts_names(env):
 
 def test_discovery_keeps_the_universe_when_the_screen_is_too_thin(env):
     before = env.baskets.current().baskets
+    env.fake.set_price("AAPL", 100.0)
     cfg = config_with(universe__tickers=TICKERS, discovery__min_candidates=5)
     rt = make_runtime(env, config=cfg,
                       screener=lambda **kw: [ScreenRow("AAPL", turnover_usd=9e9)])
@@ -1055,6 +1045,57 @@ def test_discovery_keeps_the_universe_when_the_screen_is_too_thin(env):
     assert "error" in out
     assert env.baskets.current().baskets == before
     assert any("Daily stock scan failed" in a for a in env.alerts)
+
+
+def test_discovery_admits_only_broker_fact_stock_and_etf(env):
+    rows = [ScreenRow(t, turnover_usd=5e9, range_pct=1.0) for t in
+            ("AAPL", "SPY", "BONDX", "OPTX", "WRTX", "MYSTX")]
+    for ticker in ("AAPL", "SPY", "BONDX", "OPTX", "WRTX", "MYSTX"):
+        env.fake.set_price(ticker, 100.0)
+    env.fake.set_instrument("SPY", instrument_type="etf")
+    env.fake.set_instrument("BONDX", instrument_type="bond")
+    env.fake.set_instrument("OPTX", instrument_type="option")
+    env.fake.set_instrument("WRTX", instrument_type="warrant")
+    env.fake.set_instrument("MYSTX", instrument_type="unknown")
+    rt = make_runtime(env)
+
+    admitted = rt._admit_screened_equities(rows)
+    assert [(r.ticker, r.stock_type) for r in admitted] == [
+        ("AAPL", "STOCK"), ("SPY", "ETF")]
+
+
+def test_discovery_type_lookup_failure_keeps_the_prior_universe(env):
+    before = env.baskets.current().baskets
+    env.fake.set_price("AAPL", 100.0)
+    env.fake.instrument_info_fails = True
+    cfg = config_with(universe__tickers=TICKERS, discovery__min_candidates=1)
+    rt = make_runtime(env, config=cfg,
+                      screener=lambda **kw: [ScreenRow("AAPL", turnover_usd=9e9,
+                                                       range_pct=1.0)])
+    out = rt.maybe_discover(now=env.clock())
+    assert "error" in out
+    assert env.baskets.current().baskets == before
+    assert env.store.latest("discovery_snapshot", DAY.date().isoformat()) is None
+    assert any("Daily stock scan failed" in a for a in env.alerts)
+
+
+def test_discovery_keeps_a_held_name_absent_from_the_screen(env):
+    env.fake.submit_order(OrderRequest(ticker="AMD", side="buy", quantity=10,
+                                       order_type="market",
+                                       client_order_id="held-amd"))
+    rows = [ScreenRow("AAPL", turnover_usd=9e9, range_pct=1.2),
+            ScreenRow("XYZ", turnover_usd=8e9, range_pct=3.5)]
+    env.fake.set_price("AAPL", 100.0)
+    env.fake.set_price("XYZ", 100.0)
+    cfg = config_with(universe__tickers=TICKERS, discovery__active_names=2,
+                      discovery__min_candidates=2)
+    rt = make_runtime(env, config=cfg, screener=lambda **kw: rows)
+
+    out = rt.maybe_discover(now=env.clock(), snapshot=rt.portfolio.refresh())
+    assert "AMD" in out["active"]                        # held, not screened
+    assert "AMD" in env.baskets.current().baskets["high_vol"]
+    assert "AMD" in rt.tickers
+    assert "AMD" in rt.portfolio._tickers
 
 
 def test_build_live_wires_the_configured_rate_limits(tmp_path, monkeypatch):

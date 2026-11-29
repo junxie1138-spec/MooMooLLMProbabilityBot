@@ -28,9 +28,9 @@ def validate_citations(
         if rec is None:
             violations.append(f"{rid}: does not exist")
             continue
-        if store.is_superseded(rid):
+        if store.is_superseded(rid, as_of=started):
             violations.append(f"{rid}: superseded")
-        reason = _rejected_by_gate(store, rec)
+        reason = _rejected_by_gate(store, rec, as_of=started)
         if reason:
             violations.append(f"{rid}: {reason}")
         if rec.recorded_at >= started:
@@ -40,11 +40,13 @@ def validate_citations(
     return violations
 
 
-def _rejected_by_gate(store: EvidenceStore, rec) -> str | None:
+def _rejected_by_gate(store: EvidenceStore, rec, *,
+                      as_of: datetime | None = None) -> str | None:
     """An item the Laya gate rejected cannot support a trade, even though the
-    record exists. Defense in depth: retrieval already hides these."""
+    record exists. Defense in depth: retrieval already hides these. The verdict
+    is read as of the decision instant so a replay sees what the decision saw."""
     if rec.type == "feed_item":
-        verdict = store.latest("extraction", subject=rec.id)
+        verdict = store.latest("extraction", subject=rec.id, as_of=as_of)
         if verdict is not None and verdict.payload.get("admitted") is False:
             return "rejected by the evidence gate"
     elif rec.type == "extraction" and rec.payload.get("admitted") is False:

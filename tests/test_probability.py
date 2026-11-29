@@ -88,36 +88,6 @@ def test_base_rates_use_non_overlapping_same_session_windows():
     assert sum(rates["raw_counts"].values()) == 4
 
 
-def test_probability_mode_rejects_agent_buy_without_forecast():
-    class Clock:
-        def __init__(self, value):
-            self.value = value
-
-        def __call__(self):
-            return self.value
-
-    store = EvidenceStore()
-    clock = Clock(DAY.replace(hour=10))
-    fake = FakeBroker(cash=10000.0)
-    session = BrokerSession(fake, rate_limiter=RateLimiter({"order": (10000, 1.0), "quote": (10000, 1.0)}))
-    session.connect()
-    portfolio = PortfolioState(session, store, tickers=["NVDA"], stale_seconds=60, now=clock)
-    portfolio.refresh()
-    values = config_with().values
-    values["strategy"] = {"engine": "probability"}
-    validator = ProposalValidator(store, ConfigSnapshot(values), portfolio, MarketCalendar(), now=clock)
-    evidence = store.append("feed_item", {"source": "test", "tickers": ["NVDA"],
-                                          "title": "NVDA", "text": "NVDA", "normalized": "NVDA",
-                                          "event_type": "news", "is_official": False},
-                            producer="test", recorded_at=clock())
-    raw = {"action": "buy", "ticker": "NVDA", "target_weight": 0.05,
-           "thesis": "evidence-backed thesis", "thesis_evidence_ids": [evidence],
-           "invalidation": "guidance cut", "horizon": "weeks", "confidence": 0.7,
-           "cited_evidence_ids": [evidence]}
-    result = validator.validate(raw, "d1", clock())
-    assert not result.approved
-    assert "probability_forecast_id" in result.reasons[0]
-    store.close()
 
 
 def test_parser_rejects_non_argmax_and_unknown_evidence():

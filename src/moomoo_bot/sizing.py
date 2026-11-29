@@ -52,6 +52,7 @@ class SizingContext:
     blocked: bool = False
     spread_bps: float | None = None
     current_weight: float = 0.0
+    gross_weight: float = 0.0
     effective_weights: Mapping[str, float] = field(default_factory=dict)
     cluster: str | None = None
     cluster_members: tuple[str, ...] = ()
@@ -142,11 +143,15 @@ def headrooms(ctx: SizingContext, config: ConfigSnapshot) -> dict[str, float]:
         # the name's own current weight is part of every group it belongs to
         return cap - group_exposure((ctx.ticker, *members), weights)
 
+    cash_floor = float(config.get("leaderboard.cash.hard_floor_pct", 0.25))
+    total_gross = float(caps.get("total_gross_pct", 1.0 - cash_floor))
     out: dict[str, float] = {
         "single_name": float(caps.get("single_name_pct", 0.08)) - weights.get(ctx.ticker, 0.0),
         "bot_position": float(config.get("risk.max_position_pct", 0.25)) - ctx.current_weight,
-        "cash_floor": (ctx.cash / ctx.equity if ctx.equity > 0 else 0.0)
-        - float(config.get("leaderboard.cash.hard_floor_pct", 0.15)),
+        # direct gross exposure; look-through weights would double count ETF
+        # holdings and must not be used for the total-invested ceiling
+        "total_gross": total_gross - ctx.gross_weight,
+        "cash_floor": (ctx.cash / ctx.equity if ctx.equity > 0 else 0.0) - cash_floor,
         "basket": room(ctx.basket_ceiling, basket),
     }
     if ctx.sector and len(ctx.sector_members) > 1:

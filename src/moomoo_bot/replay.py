@@ -233,7 +233,8 @@ class BarReplay:
                  instruments: dict[str, dict] | None = None,
                  start_at: datetime | None = None,
                  broker_type: type[ReplayBroker] = ReplayBroker,
-                 baskets: Mapping[str, Iterable[str]] | None = None):
+                 baskets: Mapping[str, Iterable[str]] | None = None,
+                 http_get: Callable[..., bytes] | None = None):
         base = config if config is not None else ConfigManager(DEFAULT_CONFIG_PATH).current()
         self.bars = {t: sorted(bs, key=lambda b: b.end) for t, bs in bars.items() if bs}
         if not self.bars:
@@ -274,11 +275,13 @@ class BarReplay:
         self.client = client if client is not None else QcaClient(
             transport if transport is not None else UnconfiguredTransport(),
             BudgetLedger(cfg, now=self.clock))
+        self._http_get = http_get
+        runtime_kwargs = {"http_get": http_get} if http_get is not None else {}
         self.runtime = Runtime(
             self.store, cfg, self.session, calendar=self.calendar,
             baskets=_restrict_baskets(BasketManager(resolve_baskets_path(cfg)),
                                       self.tickers, baskets),
-            client=self.client, connectors={}, now=self.clock)
+            client=self.client, connectors={}, now=self.clock, **runtime_kwargs)
         self.news = sorted(news, key=lambda n: n["at"])
         self._news_done = 0
         self.equity_curve: dict[date, float] = {}
@@ -345,9 +348,12 @@ class BarReplay:
         return report
 
     def restart(self) -> dict[str, Any]:
+        runtime_kwargs = ({"http_get": self._http_get}
+                          if self._http_get is not None else {})
         self.runtime = Runtime(
             self.store, self.config, self.session, calendar=self.calendar,
-            baskets=self.runtime.baskets, client=self.client, connectors={}, now=self.clock)
+            baskets=self.runtime.baskets, client=self.client, connectors={},
+            now=self.clock, **runtime_kwargs)
         return self.runtime.start()
 
     def run(self) -> dict[str, Any]:
@@ -455,8 +461,8 @@ class BarReplay:
                 returns_by_day(control.daily_values(days[0], days[-1])))
         final = self.equity_curve[days[-1]] if days else self.broker.get_account().equity
         return {
-            "engine": "probability" if self.runtime.probability_mode else "leaderboard",
-            "probability": self.probability_report() if self.runtime.probability_mode else None,
+            "engine": "probability",
+            "probability": self.probability_report(),
             "runtime_errors": [s["bar_close"]["error"] for s in self.steps
                                if "error" in s.get("bar_close", {})],
             "positions": {p.ticker: p.quantity for p in self.broker.get_positions()},

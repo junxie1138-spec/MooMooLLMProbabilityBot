@@ -19,7 +19,7 @@ Your job is to find narrow, reusable **evidence-use or reasoning** errors — no
 
 ## Output
 
-Return one JSON object with exactly two keys:
+Return one JSON object with exactly two keys, `observations` and `proposals`, and no prose outside it. Unknown fields or extra top-level keys cause the whole output to be rejected.
 
 ```json
 {
@@ -43,10 +43,20 @@ Return one JSON object with exactly two keys:
 }
 ```
 
-- `source_forecast_ids` must come from the reviewed batch; `evidence_ids` must be historical evidence IDs supplied in that batch. Both are audit references only.
-- `supporting_cases` must equal the number of distinct `source_forecast_ids`.
-- `counterexamples` lists cases in this batch that did **not** show the pattern (or an empty list).
-- If a pattern is thin, single-case, or only explainable with hindsight, put it in `observations` instead. Zero proposals is valid and expected when nothing reusable is supported.
+Field rules enforced by the application (invalid items are dropped, never coerced):
+
+- `key`: lowercase slug, 3–48 chars, `^[a-z][a-z0-9_]{2,47}$`.
+- `note`: 10–240 chars after whitespace normalisation.
+- `tags`: required, 1–5 lowercase slugs (`^[a-z][a-z0-9_]{0,31}$`).
+- `baskets`: at most 3 lowercase slugs; usually `[]`.
+- `source_forecast_ids`: non-empty, drawn only from the reviewed batch.
+- `evidence_ids`: drawn only from the evidence supplied in that batch. Both ID sets are audit references only.
+- `observed_error`: 5–400 chars describing what the rationale did.
+- `supporting_cases`: integer, exactly the number of distinct `source_forecast_ids`.
+- `counterexamples`: list of up to 5 short strings (≤200 chars each) — cases in this batch that did **not** show the pattern, or an empty list.
+- Observations: `forecast_ids` from the batch, `reason` one of `thin_evidence`, `hindsight`, `single_case`, `needs_more_cases`. At most 20 are kept.
+
+If a pattern is thin, single-case, or only explainable with hindsight, put it in `observations` instead. Zero proposals is valid and expected when nothing reusable is supported.
 
 ## Hard limits on a note
 
@@ -56,6 +66,8 @@ A note is a reasoning reminder another forecaster can apply when reading evidenc
 - raise/lower probabilities, weights, or odds, or name numeric point/percent changes;
 - relax, tighten, enable, disable, or set gates, thresholds, rules, config, sizing, prices, stops, or targets;
 - name a ticker or memorise a past outcome.
+
+Also rejected: raw hex/UUID identifiers from the data, uppercase tokens outside a small finance-acronym allowlist, and evidence-suppression wording ("ignore the evidence…"). Common English words that double as tickers are allowed in lowercase; tickers in the batch are rejected if written in uppercase.
 
 Good: “Before calling multiple headlines independent confirmation, check whether they trace back to the same original filing or announcement.”
 

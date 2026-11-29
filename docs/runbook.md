@@ -1,95 +1,115 @@
-# Operator runbook — MooMoo probability and legacy paper runtime
+# Operator runbook — directional paper runtime
 
 Paper only. Every order goes to the single account pinned in
 `broker.paper_acc_id` — currently `5830191` ("Moomoo x Qoder AI Paper Trading
-Agent Challenge", the contest book; switched 2026-11-20). The live transport
-refuses any other account id, including the `5828025` normal paper book,
-because `ALLOWED_ACCOUNT_ID` in `broker/moomoo_mcp.py` is hard-coded. It uses
-Qoder's MooMoo MCP proxy, not a local OpenD gateway.
+Agent Challenge", the contest book). The live transport refuses any other
+account id, including the `5828025` normal paper book, because
+`ALLOWED_ACCOUNT_ID` in `broker/moomoo_mcp.py` is hard-coded. It uses Qoder's
+MooMoo MCP proxy, not a local OpenD gateway.
 Broker positions and fills are the authority. There is no real-money trading path.
 
-See the [README pipeline](../README.md#pipeline-flowchart) for the program flow
-and [current implementation limits](../README.md#current-limitations-versus-the-prd)
-before treating a PRD requirement as an operational guarantee.
+The runtime has one entry strategy: the deterministic directional scan. There is
+no legacy engine, no strategy selector, and no shadow path. Do not look for a
+switch to change that.
+
+See the [README pipeline](../README.md#pipeline-flowchart) and
+[current limitations](../README.md#current-limitations-versus-the-design-documents)
+before treating a design-document requirement as an operational guarantee.
 
 ## Before starting
 
-1. Confirm the intended engine and account in [config](../config/config.yaml).
-   Checked-in defaults are `strategy.engine: leaderboard`,
-   `probability.enabled: false`, and
-   `orchestrator.research_cycle.enabled: true`.
-2. Run the offline suite with `uv sync` and `uv run pytest`.
-3. On first setup only, copy `config/secrets.example.yaml` to
-   `config/secrets.yaml`; never overwrite existing credentials. Configure
-   `qoder_cloud.api_key` (Qoder personal access token for MCP and QCA), authorize
-   the MooMoo connector, and
-   make the required QCA roles available, including `probability_forecaster`
-   before probability operation.
-4. Configure Telegram notifications and verify operator access before unattended
-   operation. `telegram.bot_token` and `chat_id` are separate secrets. Optional
-   `alpaca.api_key_id` / `api_secret_key` are for news, not trading.
-5. Review [original broker findings](gate-findings.md),
-   [v2 broker findings](gate-findings-v2.md), and
-   [horizon findings](horizon-findings-v2.md). Original gates have measured pass/fail
-   results; v2 gates remain pending and the horizon report has no measured windows.
-   These are historical snapshots, not proof of today's account or OAuth state.
+1. Confirm `strategy.engine: probability` and `probability.enabled: true` in
+   [config](../config/config.yaml). `ConfigManager` rejects any other engine and
+   retains the previous configuration on a rejected hot reload.
+2. **Set the contest cutoff.** The contest documents do not publish one, so the
+   operator owns `probability.directional.contest_cutoff_et`; the checked-in
+   value is `"16:00"` ET, while an empty value makes every scan fail the
+   `contest_cutoff` gate. The cutoff must still leave the four-bar horizon plus
+   the five-minute close buffer before the session close. Exits never use it.
+3. Run the offline suite: `uv sync`, then `uv run pytest -m 'not slow'` (and
+   `uv run pytest` when time allows).
+4. On first setup only, copy `config/secrets.example.yaml` to
+   `config/secrets.yaml`; never overwrite existing credentials. The MooMoo
+   connector needs OAuth consent. `qoder_cloud.api_key` is needed only for the
+   advisory interpretation role and the portfolio-manager allocation review.
+   **Exits never wait on QCA, news, or an LLM citation.** The portfolio manager
+   (`agents.portfolio_manager`, pinned in `config.yaml`) is the single
+   allocation authority: `probability.allocator.enabled` routes `allocate` and
+   `repair` to it after every deterministic gate has already passed. It may
+   decline, downsize, retain, or upsize the deterministic target weight inside
+   the hard envelope, and choose a calibrated horizon; it cannot pick the ticker
+   or side, change probabilities/EV, set price or quantity, or exceed the
+   single-name, basket, 75% total-gross, cash, sector, cluster, or competition
+   room. A timeout, error, malformed output, oversized weight or inconsistent
+   `size_action` rejects the entry and records why; there is no fallback buy.
+   The retired `portfolio_allocator` role must remain disabled; running both
+   would create competing allocation authorities. The review handles long and
+   short candidates alike; the shipped config keeps shorts disabled, so only
+   longs are dispatched. A short candidate is reviewed only when shorts are
+   enabled with a positive borrow rate and verified capability, and its short
+   proceeds are never treated as free cash. The estimator's horizon constant is
+   authoritative; a mismatched
+   `probability.directional.horizon_bars` fails closed instead of mixing a
+   four-bar probability with a different exit horizon.
+5. Configure Telegram notifications if you want remote pause/flatten. Commands
+   are accepted only from the configured operator chat. Without Telegram there is
+   no remote command channel, but the config-based entry halt below still works.
+6. Review [v2 broker findings](gate-findings-v2.md) and
+   [horizon findings](horizon-findings-v2.md). They are dated measurement
+   artifacts; all 14 v2 gates remain pending and the horizon report has no
+   measured windows. Reviewing them does not re-check today's credentials or
+   account state.
 
 **Both probes can place/cancel paper orders and attempt to flatten probe fills.**
 Schedule them deliberately, without racing an active bot on the same account:
 
-```bash
+```powershell
 uv run python scripts/probe_gates.py
 uv run python scripts/probe_gates_v2.py
 ```
 
 They rewrite their findings files. Review each measured result, unresolved gate,
 and cleanup result; do not infer native protection or broker safety from a
-successful process exit alone. Gates requiring a real halt, opening gap, session
-close, or competition ruling may remain pending.
+successful process exit alone.
 
-## Switching to probability mode
+## Configure or clear the cutoff (PowerShell)
 
-This is an operator action, not part of a documentation update. Review managed
-protection and broker-gate limitations before making the change.
+Set an HH:MM ET cutoff (example `14:45`) without reformatting the rest of the
+file:
 
-1. Pause entries and inspect positions, pending orders, and unresolved intents.
-2. Resolve or explicitly account for outstanding orders before restart. Avoid
-   stopping a process that still owns managed positions; follow the shutdown
-   procedure below.
-3. Merge these values into the existing config; do not replace unrelated keys:
+```powershell
+$p = (Resolve-Path config\config.yaml).Path
+$text = [IO.File]::ReadAllText($p)
+$text = $text -replace '(?m)^(\s*contest_cutoff_et:\s*).*$', '${1}"14:45"'
+[IO.File]::WriteAllText($p, $text, [Text.UTF8Encoding]::new($false))
+```
 
-   ```yaml
-   strategy:
-     engine: probability
-   probability:
-     enabled: true
-     cutover:
-       legacy_position: leave_until_flat
-   orchestrator:
-     research_cycle:
-       enabled: false
-   ```
+Use `"15:45"` only if the full horizon and close buffer still fit before the
+regular or half-day close. The setting hot-reloads on the next decision cycle;
+the runtime logs `config reloaded hash=...`. A scan already stored for a
+completed bar is replayed, not re-evaluated, so a cutoff or strategy-version
+change takes effect at the next new bar boundary (at most one bar of delay on a
+restart). Confirm the value took effect by reading the next new
+`directional_scan` with `scripts/latest_scan.py`.
 
-4. Restart. `ConfigManager` rejects engine changes on hot reload and retains the
-   previous configuration. Other per-call settings can reload, but values cached
-   by constructed components require restart; do not assume every edit is live.
-5. Verify the startup recovery report, effective config, first candidate/forecast
-   records, and absence of legacy entry dispatch.
+To halt new entries without touching existing positions, run the same command
+with an empty value:
 
-Existing holdings without a probability trade are **not adopted**. Risk/operator
-management continues, and new probability entries in those names are blocked
-until flat. `leave_until_flat` is the only implemented legacy-position policy.
-The three cutover keys matter: leaving the explicit research-cycle flag enabled
-still spends tokens on discretionary cycles and generates a startup warning,
-even though unlinked agent buys fail probability validation.
+```powershell
+$p = (Resolve-Path config\config.yaml).Path
+$text = [IO.File]::ReadAllText($p)
+$text = $text -replace '(?m)^(\s*contest_cutoff_et:\s*).*$', '${1}""'
+[IO.File]::WriteAllText($p, $text, [Text.UTF8Encoding]::new($false))
+```
 
-Do not switch back to the legacy engine while managed brackets remain open:
-that mode does not construct the probability bracket manager. Flatten and confirm
-positions/orders first, or remain in probability mode to complete recovery.
+Every subsequent scan fails `contest_cutoff` and records the first blocking
+reason. Managed exits, protective stops, and operator/risk exits do not read the
+cutoff and keep running. This is the supported non-Telegram halt; killing the
+process is not, because it also stops managed exits.
 
 ## Start and runtime order
 
-```bash
+```powershell
 uv run python -m moomoo_bot.runtime --once
 uv run python -m moomoo_bot.runtime
 ```
@@ -99,57 +119,84 @@ and can submit orders. It then shuts down, so it must not be used as a sustained
 watcher for an open managed bracket.
 
 Startup acquires a single-instance lock, connects to the broker, refreshes the
-portfolio, reconciles the intent ledger, recovers probability trades/legs when
-enabled, and backfills bars. Unknown orders and unresolved protection block
-entries and raise alerts; they are not blindly resubmitted.
+portfolio, reconciles durable intents, recovers managed brackets, and backfills
+bars. Unknown orders and unresolved protection block new entries and raise
+alerts; they are not blindly resubmitted.
 
-The lock is OS-held at `<store>.lock`, normally beside
-`data/evidence.sqlite3`. It prevents a second process using that store, not two
-processes using different stores on the same broker account. The OS releases the
-lock after a crash; do not delete it as a recovery shortcut.
-
-A full probability-mode tick processes:
+A directional tick processes:
 
 1. Telegram commands, portfolio refresh, universe synchronization, and daily
    discovery when due; gap checks and completed-bar boundary detection.
-2. Feeds, bounded interpretation, and event triggers.
-3. Scheduled/horizon reviews if enabled, deterministic risk evaluation, and
-   managed exits.
-4. Any new completed-bar boundary: bar storage, correlation, leaderboard,
-   pending forecast labels/refits, then candidate forecasts, policy, and entries.
-5. Enabled advisory cycles, execution drain/order polling, queued market-on-open
-   exits, digest delivery, and liveness checks.
+2. Feeds, bounded interpretation, and event triggers (advisory; never an entry
+   gate).
+3. Deterministic risk evaluation and managed exits (ATR stop, four-bar time
+   exit, session-close buffer, queued market-on-open exits).
+4. On each new completed bar: bar storage, correlation, leaderboard features,
+   the directional scan over every eligible `low_vol`/`high_vol` name, the
+   strict net-EV gate, deterministic sizing, validation, and at most one paper
+   entry per bar.
+5. Execution drain/order polling, digest delivery, and liveness checks. The
+   research cycle stays disabled and cannot buy.
 
-Legacy mode runs bar-close work before feed interpretation; probability mode
-still defers it until after risk/managed exits. Research cycles and feed
-interpretation have per-tick time budgets, and the QCA client checks quote
-freshness before agent attempts. These checks do not interrupt an in-flight call.
+Full ticks default to 15 seconds. The managed watcher polls between full ticks,
+using a one-second requested cadence. **It is one synchronous work loop inside
+asyncio, not an independent exit service.** Long feed, agent, and broker calls
+can delay the next watcher poll. The watcher makes one batched quote read and one
+batched position read per poll — constant regardless of open-bracket count — and
+reserves the portfolio refresh's four calls per full tick. Under the 60/30 s
+trial budget the manager computes 1.15 seconds; the one-second target needs
+about 68 calls/30 s. Risk/managed exits run before the directional scan, but that
+ordering is not a continuous-protection guarantee. There is no broker-side stop.
 
-Full ticks default to 15 seconds. In probability mode the runtime also polls the
-managed watcher between full ticks, using a one-second requested cadence.
-**This is one synchronous work loop inside asyncio, not an independent exit
-service.** Long feed, agent, and broker calls can delay the next watcher poll.
-The watcher makes one batched quote read and one batched position read per poll —
-constant for one to three open brackets — and reserves the portfolio refresh's
-four calls per full tick. Under the 60/30 s trial budget the manager computes
-1.15 seconds; the one-second target needs about 68 calls/30 s. Other reads
-sharing the quota still add latency. Risk/managed exits run before new bar-close
-forecasting, but that ordering is not a continuous-protection guarantee.
+## Inspect the first decision
+
+Run after the first full 15-minute bar closes; the command is read-only and never
+connects to the broker:
+
+```powershell
+uv run python scripts/latest_scan.py
+uv run python scripts/latest_scan.py --json
+```
+
+It prints the scan status, session/bar, strategy/model/config identity, the
+cutoff (or `MISSING`), counts, the first blocking reason and failed gates, best
+long and short with probabilities/support/gross/cost/net bp, the selected intent,
+attempts, and the latest decision and trade state.
+
+| Status | Meaning |
+| --- | --- |
+| `NO_SCAN` | No completed bar yet, or no scan record |
+| `INSUFFICIENT_HISTORY` | Fewer than 60 prior-session windows across 10 sessions |
+| `NO_EDGE` | Scored, but no side's net EV exceeded the 5 bp buffer |
+| `SHORT_UNAVAILABLE` | Best theoretical side was short; shorts are disabled, longs were still evaluated |
+| `RISK_BLOCK` | An account/name gate (pause, cutoff, caps, drawdown, stale state) blocked entry |
+| `ALLOCATION_NO_TRADE` | The portfolio manager reviewed a gate-passing candidate and chose no trade |
+| `ALLOCATION_REJECTED` | The portfolio manager timed out, errored, or returned invalid output; the candidate was not submitted |
+| `EXECUTION_REJECTED` | The final validator or broker rejected the submission |
+| `ENTRY_SUBMITTED` | A paper order was submitted for the selected intent |
 
 ## Stop safely
 
-- `/pause` stops new entries but leaves the process managing existing positions.
+- Telegram `/pause` or `/pause stop_entries` blocks new buys and leaves the
+  process managing existing positions. This is the preferred halt when Telegram
+  is configured. **`/pause` lives only in process memory: it is discarded on
+  restart and is never persisted.** For a halt that must survive a restart,
+  clear the cutoff in the config as shown above (the `contest_cutoff` gate then
+  blocks every new entry while managed exits keep running), or re-issue
+  `/pause` after each restart. Do not assume a pause issued before a restart is
+  still in force.
+- Without Telegram, clear the cutoff as shown above. Do not kill the process
+  while a managed bracket is open: `Ctrl+C` closes the runtime and does **not**
+  flatten the account or install broker-side stops, and `kill -9`, a host sleep,
+  or a crash removes managed protection until recovery completes.
 - For a planned shutdown with positions, use `/pause flatten` or `/kill`, then
   confirm broker positions are flat, pending sells/buys are resolved, and bracket
   records are terminal. A command acknowledgement is not proof of a fill.
-- `Ctrl+C` closes the local runtime and connections; it does **not** flatten the
-  account or install broker-side stops.
-- `kill -9`, a host sleep, or a crash removes managed protection until the runtime
-  is running and recovery completes. Durable intents and lock release help
-  recovery, not protection during downtime.
 - If the broker is unavailable, an exit is halted, or the market is closed,
   flattening can be deferred. Keep the unresolved exposure visible; do not assume
   that stopping the process makes the position safe.
+- There is no command that switches the running process back to a legacy entry
+  strategy, because no legacy entry path exists.
 
 ## Operator commands (Telegram)
 
@@ -163,7 +210,7 @@ startup so a stale flatten does not execute after restart.
 | `/pause cancel_orders` | Pause and cancel resting entry orders |
 | `/pause flatten` | Pause, cancel entries, and request exits for all holdings |
 | `/resume` | Clear operator pause/kill and re-arm the drawdown kill switch |
-| `/flatten` | Request exits ahead of in-flight cycles; cancel entries |
+| `/flatten` | Request exits ahead of in-flight work; cancel entries |
 | `/kill` | Flatten and block new activity until resume; deterministic exits remain available |
 
 Use `/pause flatten`, rather than `/flatten` alone, when new entries must remain
@@ -174,35 +221,30 @@ entry data do not cancel the exit obligation. Outside-session deterministic exit
 queue as market-on-open when necessary.
 
 Without Telegram, notifications are logged and `OperatorControls` is available
-programmatically, but there is no remote operator command channel.
+programmatically, but there is no remote command channel. Use the cutoff halt.
 
-## When forecasts do not trade
+## When nothing trades
 
-Start with the stored reason, not by lowering a gate:
+Start with the stored reason and gate trace, not by lowering a gate or tuning
+until a trade appears:
 
 | Observation | Check |
 | --- | --- |
-| No probability records | Engine/enabled pair and restart; a completed 15-minute bar must arrive |
-| `coverage_warning` | Scored/eligible leaderboard rows, quote and instrument freshness; no automatic all-universe fallback |
-| `forecast_skipped` | Missing multi-session ATR, rejected cost floor, or missing recent evidence |
-| `forecast_refused` or validation issues | QCA role, budget, timeout, parser, and supplied evidence IDs |
-| Base-rate gate failure | 60 independent windows **and** 20 distinct days; 370-bar backfill alone is insufficient |
-| EV/model contribution failure | Raw/base/blended EV, all-in costs, `llm_skill` objective, and weight |
-| Direction failure | Raw direction must reach 0.53 and not contradict the bracket choice |
-| Session-window failure | Horizon plus five-minute buffer must fit before regular/half-day close |
-| Legacy holding/open bracket/unknown order | Existing position ownership and recovery; do not force a second entry |
-| Entry-cap failure | Per-bar, per-session, open-bracket, leg-intent, competition, and token budgets |
-| Drift pause/base fallback | Current scope and drift record; exits remain independent of forecasting |
+| `INSUFFICIENT_HISTORY` | Prior-session bars across at least 10 sessions and 60 non-overlapping windows; one adjustment epoch; SPY fallback behavior |
+| `contest_cutoff` failed | Cutoff unset or invalid; set HH:MM ET as above |
+| `horizon_fits` failed | Four-bar horizon plus five-minute close buffer does not fit before the regular/half-day close or the contest cutoff; check holiday/half-day calendar data, and do not disable exits |
+| `fresh_quote` / `fresh_portfolio` failed | Stale or missing broker facts; refresh and confirm connector health |
+| `costs_supported` failed | Missing side cost (borrow for shorts) or invalid configured cost; unknown costs are never zero |
+| `ev_buffer` failed | `EV_net_bp` did not strictly exceed 5 bp, or gross did not cover costs; a high win rate with negative mean payoff does not qualify |
+| `entry_caps` / `order_budget` failed | Per-bar, per-session, open-bracket, leg-intent, competition, or order-count limits |
+| `unknown_orders` failed | Unresolved order state; inspect intents and reconcile before retrying |
+| `SHORT_UNAVAILABLE` | Shorts are disabled by design; a blocked short never suppresses a valid long |
+| `EXECUTION_REJECTED` | Final validator mismatch: identity, TTL, price drift, sizing, account, side, or broker rejection; inspect `entry_decision` |
+| Fallback cell | Refined basket/rank cell was empty or thin; root/segment fallback is labelled in the scan |
 
-The default `require_validated_skill: false` allows a configured prior weight
-before a ready fitted model exists, provided base-rate and other entry gates pass.
-Do not describe `llm_skill` alone as proof of measured predictive skill. Changing
-screen, geometry, or forecaster version changes the calibration scope.
-
-Every eligible stored forecast lineage can be labelled without placing a trade.
-Not-yet-available future bars defer labelling; invalid paths produce unlabelable
-records. An empty screen still allows pending labels and refits, but the current
-runner returns before creating held-only monitoring forecasts on that bar.
+A qualifying trade requires `EV_net_bp > 5.0` after entry and exit costs. The
+scan records each required gate as passed, failed, or not evaluated; a missing
+field can never pass by comparing equal.
 
 ## Recovery and connector problems
 
@@ -227,91 +269,89 @@ runner returns before creating held-only monitoring forecasts on that bar.
   regular open; resume does not manufacture a new bankroll.
 - **Epoch change:** inspect adjustment-epoch/bar coverage and rebuild consistent
   history. Never combine pre- and post-adjustment windows to clear a data gate.
+- **Partial fill:** the remainder is cancelled and reconciled; protective exits
+  cover the actual filled quantity. Do not resubmit the original order.
 
 ## Measurement and traceability
 
 Weekly digests are written to `data/digests/digest-YYYY-MM-DD.txt` and delivered
 through Telegram when configured, once per digest date. The default is Friday
-after close. They separate strategy/control P&L and attribution from probability
-forecast counts/actions, label outcomes/unlabelable counts, latest fit statistics,
-drift, trade states, and label/trade realized R. The digest summarizes the latest
-fit/drift; use stored records for a scope-by-scope review. Paper fills and configured
-costs are not evidence of achievable live returns.
+after close. They separate simulated/replay results from broker fills and
+summarize directional scan counts, trade states, and realized P&L. Paper fills
+and configured costs are not evidence of achievable live returns.
 
 Offline tools (no broker orders):
 
-```bash
+```powershell
 uv run python scripts/leaderboard.py --summary
+uv run python scripts/latest_scan.py
+uv run python scripts/replay_directional.py --cutoff 15:45
 uv run python scripts/measure_horizon.py
-uv run python scripts/calibrate.py --synthetic
 uv run python scripts/audit_trace.py
 uv run python scripts/dream.py status
 ```
 
-The horizon command rewrites its Markdown/JSON findings from stored bars.
-`calibrate.py` remains a legacy leaderboard-knob comparison tool; the probability
-runner fits Brier weights from matured forecast labels internally.
+`replay_directional.py` reads recorded bars with SQLite `mode=ro`, runs the real
+runtime and estimator in memory, and reports simulated (never broker) fills,
+gross/net P&L, worst day, cash/market/top-ranked baselines, directional Brier,
+and whether a clean holdout was declared. It refuses to run without an explicit
+cutoff and is a development check, not a deployment waiting period or evidence
+of profitability. `measure_horizon.py` rewrites the horizon findings from stored
+bars.
 
-Offline dream review is a separate, manual post-mortem: `scripts/dream.py run`
-reconstructs completed forecasts and their matured labels, stages evidence-check
-reminders, and writes a report; nothing is injected until an operator approves a
-staged version **and** `probability.dreaming.live.enabled` is set true. See
-[dreaming.md](dreaming.md) for the packet inputs, approval/disable/rollback
-workflow, and evaluation guidance.
+The dream review is a separate, manual post-mortem. Nothing is injected until an
+operator approves a staged version **and** `probability.dreaming.live.enabled` is
+set true. See [dreaming.md](dreaming.md). It never authorizes an entry.
 
-**The legacy trace audit is not a complete v2 acceptance test.** It expects a
-stored proposal per decision, whereas managed legs have system-authored decisions
-and trade links. A missing-proposal result can therefore identify an unsupported
-v2 audit path rather than a lost forecast. Inspect the actual chain:
+`audit_trace.py` checks the legacy proposal/citation chain; it does not fully
+understand managed bracket legs and can flag them as missing proposals. For the
+current path inspect:
 
 ```text
-order / order_intent (trade_id, leg, attempt)
-  -> decision + decision transitions
-  -> trade + trade transitions
-  -> forecast (screen, geometry, base rates, gate trace, sizing)
-  -> cited evidence / interpretation / source feed item
-
-forecast -> forecast_label -> scoped calibration_fit
+order_intent (trade_id, leg, attempt, client_order_id)
+  -> entry_decision (scan_id, ticker, side, model/config/exit identity, gates)
+  -> directional_scan (probabilities, support, costs, net EV, first blocking)
+  -> trade + trade transitions (fills, stop, deadline, realized P&L)
+  -> broker order and fill reconciliation
 ```
 
-A deterministic exit need not have a fresh LLM proposal. Still investigate missing
-trade, intent, forecast, or broker reconciliation links rather than dismissing all
-audit failures.
+A deterministic exit needs no fresh QCA proposal and no directional scan. Still
+investigate missing trade, intent, decision, or broker reconciliation links rather
+than dismissing all audit failures.
 
-## Supervised probability paper soak
+## Supervised directional paper soak
 
-1. Complete the startup/cutover checklist and document remaining broker-gate
-   limitations, measured quote cadence, and managed crash exposure.
-2. Verify Telegram pause/resume and entry mode; start before the regular open.
-3. Monitor candidates, forecasts, no-action reasons, labels, and runtime alerts
-   through the full session. Cold-start no-action is valid behavior, not a reason
-   to weaken gates to force a trade.
-4. If brackets open, verify fill-derived levels, partial fills, exit quantities,
-   session-close behavior, and reconciliation. Exercise restart/failure cases
-   offline before a supervised broker test; do not deliberately crash an
-   unprotected account just to match a fixture.
-5. After close, compare broker holdings/orders with local trade states, audit the
-   v2 chain above, and review the digest when due. Record coverage actually
+1. Complete the startup checklist, set the cutoff, and document remaining broker
+   and horizon-gate limitations, measured quote cadence, and crash exposure.
+2. Verify Telegram pause/resume (if configured) and start before the regular open.
+3. Monitor the first scan, blocking reasons, submitted/acknowledged/filled states,
+   and runtime alerts through the full session. A session with no qualifying trade
+   is valid behavior; do not weaken the EV buffer to force one.
+4. If brackets open, verify fill-derived stop levels, partial fills, exit
+   quantities, session-close behavior, and reconciliation. Exercise restart and
+   failure cases offline before a supervised broker test; do not deliberately
+   crash an unprotected account just to match a fixture.
+5. After close, compare broker holdings/orders with local decision and trade
+   states and run the read-only replay for the session. Record coverage actually
    observed; a session with no entries does not verify bracket execution.
 
-The existing fake-broker/replay tests cover many of these cases, but they do not
-replace measured broker behavior or establish that a real full-session soak has
-completed.
+The fake-broker/replay tests cover many of these cases, but they do not replace
+measured broker behavior or establish that a real full-session soak has completed.
 
 ## Where things live
 
 | Artifact | Path |
 | --- | --- |
 | Program overview and pipeline | [README](../README.md) |
-| Effective settings and cutover keys | [config/config.yaml](../config/config.yaml) |
+| Effective settings | [config/config.yaml](../config/config.yaml) |
 | Credentials (gitignored) | `config/secrets.yaml` |
-| Evidence, forecast, label, calibration, trade and order records | `data/evidence.sqlite3` |
+| Evidence, directional scans, decisions, trades, orders | `data/evidence.sqlite3` |
 | OS-held instance lock | `data/evidence.sqlite3.lock` |
+| Latest scan report | `scripts/latest_scan.py` output |
+| Replay report | `scripts/replay_directional.py` output |
 | Weekly digests | `data/digests/` |
 | Dream review reports | `data/dreams/` |
 | Dream memory versions/proposals/runs | `data/evidence.sqlite3` (`dream_memory`, `dream_proposal`, `dream_run`) |
-| Legacy replay comparisons | `data/replay-comparisons.jsonl` |
-| Original broker findings | [gate-findings.md](gate-findings.md) and `.json` |
-| Probability broker findings | [gate-findings-v2.md](gate-findings-v2.md) and `.json` |
-| Horizon comparison | [horizon-findings-v2.md](horizon-findings-v2.md) and `.json` |
+| Broker findings (v2, dated) | [gate-findings-v2.md](gate-findings-v2.md) and `.json` |
+| Horizon comparison (dated) | [horizon-findings-v2.md](horizon-findings-v2.md) and `.json` |
 | Competition enforcement and counting limits | [competition-rules.md](competition-rules.md) |

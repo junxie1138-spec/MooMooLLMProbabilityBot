@@ -38,53 +38,53 @@ baskets:
     - BRK.B
     - CAT
     - COST
+    - CSCO
     - GOOG
     - GOOGL
     - GS
     - HD
+    - INTC
     - JNJ
     - JPM
     - KO
     - LLY
-    - MCD
+    - MA
     - META
-    - MRK
     - MSFT
-    - NEE
-    - PEP
-    - PG
-    - SPCX
+    - NFLX
+    - QCOM
     - TSLA
     - V
     - WMT
+    - XOM
   high_vol:
     label: High-volatility growth / momentum
     tickers:
-    - AMD
+    - ADI
     - AMAT
+    - AMD
     - ANT
-    - ARM
     - ASML
     - AVGO
-    - COIN
     - CRWD
-    - DDOG
+    - DELL
     - GEV
-    - INTC
     - KLAC
     - LRCX
     - MRVL
     - MU
-    - NET
     - NVDA
     - ORCL
     - PANW
     - PLTR
-    - SHOP
-    - SMCI
+    - SKHY
     - SNDK
+    - SPCX
+    - STX
     - TSM
+    - TXN
     - UNH
+    - WDC
   leveraged:
     label: Leveraged 3x index ETFs
     tickers:

@@ -427,8 +427,9 @@ class MoomooMCPClient:
         Cumulative fields are WINDOW TOTALS on this backend (`period_average`
         is ignored — verified live 2026-11-18): dollar volume is a 5-session
         sum, range is the 20-session high-low range. Both are converted here.
-        §8.11: the screen is not stock-only, so rows are admitted by allowlist
-        (`STOCK`/`ETF`); bonds, preferreds, warrants and units are dropped.
+        §8.11: explicitly typed non-equity rows are dropped, but this backend
+        does not report a type at all (verified live 2026-11-23), so untyped
+        rows must be admitted or the screen returns nothing.
         """
         args = {
             "screen_queries": [
@@ -473,7 +474,7 @@ class MoomooMCPClient:
                 continue
             stock_type = str(_pick(row, "stock_type", "security_type", "type")
                              or "").upper()
-            if stock_type not in self._EQUITY_TYPES:
+            if stock_type and stock_type not in self._EQUITY_TYPES:
                 continue
             values = [_screen_value(result) for result in row.get("results") or []]
             values += [None] * (5 - len(values))

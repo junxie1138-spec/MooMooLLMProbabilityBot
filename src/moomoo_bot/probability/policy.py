@@ -285,11 +285,13 @@ def risk_percent(config: Any, *, confidence: float, high_volatility: bool = Fals
 
 
 def competition_headroom(rules: Any, ticker: str, snapshot: Any) -> float:
-    """Weight room under the competition position-count and single-stock caps."""
+    """Weight room under the competition position-count and single-stock caps.
+    Exposure is absolute, so a short uses the same ceiling as a long."""
     equity = snapshot.account.equity
     if equity <= 0:
         return 0.0
-    held = {position.ticker: position.market_val / equity for position in snapshot.positions}
+    held = {position.ticker: abs(position.market_val) / equity
+            for position in snapshot.positions if position.quantity != 0}
     if ticker not in held and len(held) >= rules.max_positions:
         return 0.0
     return max(0.0, rules.max_single_stock_pct - held.get(ticker, 0.0))
@@ -298,12 +300,14 @@ def competition_headroom(rules: Any, ticker: str, snapshot: Any) -> float:
 def size_entry(*, config: Any, ctx: SizingContext, sl_bp: float, confidence: float,
                high_volatility: bool = False, drawdown: float = 0.0,
                correlated: bool = False, competition_room: float | None = None,
-               lot_size: int = 1) -> dict[str, Any]:
+               lot_size: int = 1, side: str = "long") -> dict[str, Any]:
     """§10.4 / Appendix B stop-risk sizing, recorded to the cent.
 
     actual_notional is the smallest of the raw notional and every cap room;
     whole-share quantity floors the order while target_weight and actual risk
     keep the PRD's actual_notional basis. `blocked` sizing stops new risk.
+    A short entry consumes no cash, so the cash-floor room does not bind it;
+    every other cap (single-name, sector, cluster, basket, competition) does.
     """
     if ctx.equity <= 0 or ctx.price <= 0 or sl_bp <= 0:
         return {"blocked": True, "blocked_reason": "no equity/price/stop distance",
@@ -314,13 +318,16 @@ def size_entry(*, config: Any, ctx: SizingContext, sl_bp: float, confidence: flo
     target_risk = ctx.equity * stack["risk_pct"]
     raw_notional = target_risk / (sl_bp / 10_000)
     rooms = headrooms(ctx, config)
-    room_notional = {name: max(0.0, value) * ctx.equity
-                     for name, value in rooms.items()}
+    if side == "short":
+        rooms.pop("cash_floor", None)
+    room_weights = {name: max(0.0, value) for name, value in rooms.items()}
     if competition_room is not None:
-        room_notional["competition"] = max(0.0, competition_room) * ctx.equity
+        room_weights["competition"] = max(0.0, competition_room)
     cap = config.get("probability.sizing.max_notional_usd")
     if cap is not None:
-        room_notional["configured_notional_cap"] = float(cap)
+        room_weights["configured_notional_cap"] = float(cap) / ctx.equity
+    room_notional = {name: value * ctx.equity
+                     for name, value in room_weights.items()}
     breached = [name for name, value in rooms.items() if value <= 0]
     if breached:
         binding = min(breached, key=lambda name: rooms[name])
@@ -353,6 +360,20 @@ def size_entry(*, config: Any, ctx: SizingContext, sl_bp: float, confidence: flo
                 "quantity": quantity, "order_notional": order_notional}
     if binding is not None and actual_notional >= raw_notional - 1e-9:
         binding = "raw_risk_target"
+    # Hard allocation envelope for the portfolio manager. It may restore the
+    # volatility-throttled portion of the base risk budget, but never override
+    # the confidence, drawdown or correlation multipliers, and never exceed a
+    # single-name/basket/gross/cash/competition room.
+    vol_multiplier = max(float(stack["volatility"]), 1e-9)
+    hard_risk_pct = stack["risk_pct"] / vol_multiplier
+    hard_risk_weight = hard_risk_pct / (sl_bp / 10_000)
+    hard_cap_weight = min(room_weights.values()) if room_weights else hard_risk_weight
+    allocation_max_notional = max(
+        actual_notional, min(hard_cap_weight, hard_risk_weight) * ctx.equity)
+    # The requested weight is what the deterministic case wants before the
+    # portfolio rooms clip it; the manager sees requested vs max and grants
+    # the room-limited amount (e.g. 8% single-name ask, 2% basket room left).
+    allocation_requested_notional = min(raw_notional, hard_risk_weight * ctx.equity)
     return {
         "blocked": False, "binding": binding,
         "risk_pct": stack["risk_pct"],
@@ -364,7 +385,13 @@ def size_entry(*, config: Any, ctx: SizingContext, sl_bp: float, confidence: flo
         "actual_risk_usd": actual_notional * sl_bp / 10_000,
         "quantity": quantity,
         "target_weight": actual_notional / ctx.equity,
+        "allocation_requested_weight": allocation_requested_notional / ctx.equity,
+        "allocation_requested_notional": allocation_requested_notional,
+        "allocation_max_weight": allocation_max_notional / ctx.equity,
+        "allocation_max_notional": allocation_max_notional,
+        "allocation_max_risk_usd": allocation_max_notional * sl_bp / 10_000,
         "headroom_notional": room_notional,
+        "headroom_weight": room_weights,
         "lot_size": lot_size,
     }
 
@@ -397,9 +424,11 @@ def build_proposal(*, forecast_id: str, ticker: str, sizing: Mapping[str, Any],
 
 
 def record_policy(store, *, forecast_record_id: str, decision: PolicyDecision,
-                  sizing: Mapping[str, Any] | None, now: datetime | None = None) -> str:
+                  sizing: Mapping[str, Any] | None, now: datetime | None = None,
+                  sizing_inputs: Mapping[str, Any] | None = None) -> str:
     """Persist the policy outcome as a superseding forecast record: action,
-    gate trace, EVs, and (for buys) the deterministic sizing output."""
+    gate trace, EVs, and (for buys) the deterministic sizing output.
+    ``sizing_inputs`` is replay metadata for the offline dream benchmark."""
     record = store.get(forecast_record_id)
     if record is None or record.type != "forecast":
         raise ValueError(f"unknown forecast record {forecast_record_id}")
@@ -410,6 +439,7 @@ def record_policy(store, *, forecast_record_id: str, decision: PolicyDecision,
         payload["sizing"] = dict(sizing)
     else:
         payload["sizing"] = None
+    payload["sizing_inputs"] = dict(sizing_inputs or {})
     payload.update({
         "action": decision.action,
         # the forecaster's parser gates stay in the audit trail
@@ -449,11 +479,13 @@ def entry_caps_report(store, config: Any, calendar: Any, now: datetime, *,
                        if rec.payload.get("trade_id")
                        and (open_dt is None or rec.recorded_at >= open_dt))
     reasons: list[str] = []
+    raw_open = config.get("probability.sizing.max_open_brackets", None)
+    max_open = None if raw_open is None else int(raw_open)
     limits = {
         "max_entries_per_bar": int(config.get("probability.sizing.max_entries_per_bar", 1)),
         "max_entries_per_session": int(config.get(
             "probability.sizing.max_entries_per_session", 10)),
-        "max_open_brackets": int(config.get("probability.sizing.max_open_brackets", 3)),
+        "max_open_brackets": max_open,
         "max_order_legs_per_session": int(config.get(
             "probability.sizing.max_order_legs_per_session", 40)),
     }
@@ -461,8 +493,8 @@ def entry_caps_report(store, config: Any, calendar: Any, now: datetime, *,
         reasons.append(f"max_entries_per_bar {limits['max_entries_per_bar']} reached")
     if session_trades >= limits["max_entries_per_session"]:
         reasons.append(f"max_entries_per_session {limits['max_entries_per_session']} reached")
-    if open_brackets >= limits["max_open_brackets"]:
-        reasons.append(f"max_open_brackets {limits['max_open_brackets']} reached")
+    if max_open is not None and open_brackets >= max_open:
+        reasons.append(f"max_open_brackets {max_open} reached")
     if session_legs >= limits["max_order_legs_per_session"]:
         reasons.append(
             f"max_order_legs_per_session {limits['max_order_legs_per_session']} reached")

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "moomoo-bot/portfolio_allocation",
+  "title": "Portfolio manager in-loop allocation review",
+  "description": "In-loop review after every deterministic gate has passed, for a long or short candidate. The portfolio manager is the single allocation authority: it may decline (no_trade), or downsize/retain/upsize the deterministic weight inside the supplied hard envelope and choose a calibrated horizon from the supplied allowed set. It cannot choose a ticker or side, change probabilities or EV, set price or quantity, or exceed the envelope. Optional ticker/side echoes are rejected by the application when they disagree with the deterministic candidate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "size_action", "target_weight", "horizon_bars", "rationale", "cited_evidence_ids"],
+  "properties": {
+    "action": {"enum": ["allocate", "no_trade"]},
+    "size_action": {
+      "enum": ["no_trade", "downsize", "retain", "upsize"],
+      "description": "no_trade for a decline; otherwise downsize/retain/upsize describing target_weight against envelope.requested_weight. Must match the weights exactly."
+    },
+    "target_weight": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Fraction of equity as long or short exposure. Must not exceed envelope.max_weight; zero only for no_trade."
+    },
+    "horizon_bars": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Must be a member of allowed_horizons; zero only for no_trade."
+    },
+    "rationale": {"type": "string", "minLength": 1, "maxLength": 600},
+    "cited_evidence_ids": {
+      "type": "array",
+      "items": {"type": "string"},
+      "uniqueItems": true,
+      "maxItems": 20
+    },
+    "ticker": {"type": "string", "minLength": 1},
+    "side": {"enum": ["long", "short"]}
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"action": {"const": "no_trade"}},
+        "required": ["action"]
+      },
+      "then": {
+        "properties": {
+          "size_action": {"const": "no_trade"},
+          "target_weight": {"const": 0},
+          "horizon_bars": {"const": 0}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"action": {"const": "allocate"}},
+        "required": ["action"]
+      },
+      "then": {
+        "properties": {
+          "size_action": {"enum": ["downsize", "retain", "upsize"]},
+          "target_weight": {"exclusiveMinimum": 0},
+          "horizon_bars": {"minimum": 1}
+        }
+      }
+    }
+  ]
+}

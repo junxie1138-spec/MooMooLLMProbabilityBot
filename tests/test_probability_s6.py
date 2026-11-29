@@ -357,6 +357,33 @@ def appendix_context(**kw) -> SizingContext:
     return SizingContext(**base)
 
 
+def test_allocation_envelope_reports_the_room_behind_a_clipped_target():
+    result = size_entry(config=config_with(), ctx=appendix_context(),
+                        sl_bp=135.0, confidence=1.0)
+    # the case asks for the raw risk weight; the 5% basket room is all it gets
+    assert result["allocation_requested_weight"] == pytest.approx(
+        result["raw_notional"] / 100_000.0)
+    assert result["allocation_requested_weight"] > result["target_weight"]
+    assert result["allocation_max_weight"] == pytest.approx(0.05)
+    assert result["binding"] == "basket"
+
+
+def test_allocation_envelope_restores_only_the_volatility_throttle():
+    cfg = config_with(leaderboard__caps__single_name_pct=0.35,
+                      leaderboard__ceilings__high_vol=0.35)
+    result = size_entry(config=cfg,
+                        ctx=appendix_context(basket_ceiling=0.35,
+                                             basket_members=("NVDA",)),
+                        sl_bp=135.0, confidence=0.5, high_volatility=True)
+    # risk 0.35% x 0.5 volatility = 0.175%; the manager may restore the
+    # volatility half up to the 25% bot-position room, never the confidence or
+    # drawdown throttles and never a cap room.
+    assert result["target_weight"] == pytest.approx(0.00175 / 0.0135)
+    assert result["allocation_requested_weight"] == pytest.approx(0.00175 / 0.0135)
+    assert result["allocation_max_weight"] == pytest.approx(0.25)
+    assert result["allocation_max_weight"] > result["target_weight"]
+
+
 def test_appendix_b_sizing_example_reconciles_to_the_cent():
     result = size_entry(config=config_with(), ctx=appendix_context(),
                         sl_bp=135.0, confidence=1.0)
@@ -412,7 +439,7 @@ def test_sizing_blocks_a_floored_order_below_the_minimum_notional():
     # cash headroom $55, price $30: actual_notional clears the $50 minimum but
     # the one-share order itself ($30) does not — the executor would no-op.
     result = size_entry(config=config_with(),
-                        ctx=appendix_context(price=30.0, cash=15_055.0),
+                        ctx=appendix_context(price=30.0, cash=25_055.0),
                         sl_bp=135.0, confidence=1.0)
     assert result["quantity"] == 1
     assert result["blocked"] is True
@@ -426,10 +453,12 @@ def test_competition_headroom_respects_position_and_single_stock_caps():
     empty = SimpleNamespace(account=SimpleNamespace(equity=100_000.0), positions=())
     assert competition_headroom(rules, "NVDA", empty) == pytest.approx(0.40)
     held = SimpleNamespace(account=SimpleNamespace(equity=100_000.0),
-                           positions=(SimpleNamespace(ticker="AMD", market_val=10_000.0),))
+                           positions=(SimpleNamespace(ticker="AMD", market_val=10_000.0,
+                                                      quantity=100.0),))
     assert competition_headroom(rules, "NVDA", held) == 0.0  # position cap full
     same = SimpleNamespace(account=SimpleNamespace(equity=100_000.0),
-                           positions=(SimpleNamespace(ticker="NVDA", market_val=30_000.0),))
+                           positions=(SimpleNamespace(ticker="NVDA", market_val=30_000.0,
+                                                      quantity=300.0),))
     assert competition_headroom(rules, "NVDA", same) == pytest.approx(0.10)
 
 
@@ -483,83 +512,12 @@ def proposal_raw(**kw) -> dict:
     return base
 
 
-def test_probability_validator_accepts_a_deterministic_proposal():
-    store = EvidenceStore()
-    rid = policy_record(store)
-    validator, clock = validator_env(store)
-    assert validator._probability_entry_violations(
-        proposal_raw(), proposal_for(rid), clock()) == []
-    store.close()
 
 
-def test_probability_validator_fails_closed_on_every_section_11_check():
-    store = EvidenceStore()
-    rid = policy_record(store)
-    validator, clock = validator_env(store)
-
-    def violations(proposal=None, raw=None):
-        return validator._probability_entry_violations(
-            raw or proposal_raw(), proposal or proposal_for(rid), clock())
-
-    assert any("not found" in v for v in violations(proposal_for("missing")))
-    assert any("not buy" in v for v in violations(
-        proposal_for(policy_record(store, decision_action="no-action"))))
-    assert any("ticker" in v for v in violations(proposal_for(rid, ticker="AMD")))
-    assert any("deterministic sizing" in v for v in violations(
-        proposal_for(rid, target=0.06)))
-    assert any("geometry_hash" in v for v in violations(
-        raw=proposal_raw(geometry_hash="geom-x")))
-    assert any("screen_hash" in v for v in violations(
-        raw=proposal_raw(screen_hash="screen-x")))
-
-    stale_id = policy_record(store, as_of=to_utc_iso(NOW - timedelta(hours=2)))
-    assert any("TTL" in v for v in
-               validator._probability_entry_violations(
-                   proposal_raw(), proposal_for(stale_id), clock()))
-
-    bad_gate = policy_record(store)
-    record = store.get(bad_gate)
-    payload = {**record.payload, "gate_trace": [{"gate": "min_edge", "passed": False,
-                                                 "reason": "low"}]}
-    failed_id = store.append("forecast", payload, producer="test", subject="NVDA",
-                             supersedes=record.id)
-    assert any("gates not passed" in v for v in
-               validator._probability_entry_violations(
-                   proposal_raw(), proposal_for(failed_id), clock()))
-
-    superseded = policy_record(store)
-    store.append("forecast", store.get(superseded).payload, producer="test",
-                 subject="NVDA", supersedes=superseded)
-    assert any("superseded" in v for v in violations(proposal_for(superseded)))
-    store.close()
 
 
-def test_validator_requires_a_non_empty_gate_trace_on_buys():
-    store = EvidenceStore()
-    validator, clock = validator_env(store)
-    payload = Forecast(**forecast_payload(
-        action="buy", gate_trace=[],
-        sizing={"target_weight": 0.05, "blocked": False})).to_payload()
-    rid = store.append("forecast", payload, producer="test", subject="NVDA")
-    violations = validator._probability_entry_violations(
-        proposal_raw(), proposal_for(rid), clock())
-    assert any("gate trace" in violation for violation in violations)
-    store.close()
 
 
-def test_validator_rejects_buy_forecasts_with_validation_issues():
-    store = EvidenceStore()
-    validator, clock = validator_env(store)
-    payload = Forecast(**forecast_payload(
-        action="buy",
-        gate_trace=[{"gate": "parser", "passed": True, "reasons": []}],
-        validation_issues=["unexpected forecast fields ['alpha']"],
-        sizing={"target_weight": 0.05, "blocked": False})).to_payload()
-    rid = store.append("forecast", payload, producer="test", subject="NVDA")
-    violations = validator._probability_entry_violations(
-        proposal_raw(), proposal_for(rid), clock())
-    assert any("validation_issues" in violation for violation in violations)
-    store.close()
 
 
 def test_build_proposal_carries_forecast_ev_and_hashes():
@@ -757,6 +715,26 @@ def test_entry_caps_enforce_session_open_bracket_and_leg_limits():
                for reason in report["reasons"])
     assert any("max_order_legs_per_session 1 reached" in reason
                for reason in report["reasons"])
+    store.close()
+
+
+def test_entry_caps_null_open_bracket_limit_is_uncapped():
+    store = EvidenceStore()
+    now = Clock()()
+    calendar = MarketCalendar()
+    cfg = config_with(probability__sizing__max_open_brackets=None,
+                      probability__sizing__max_entries_per_session=100,
+                      probability__sizing__max_order_legs_per_session=100)
+    trade = Trade(trade_id="t1", ticker="NVDA", side="buy", state="open",
+                  entry_quantity=10, filled_quantity=10)
+    store.append("trade", trade.to_payload(), producer="test", subject="t1",
+                 recorded_at=now)
+    store.append("order_intent", {"trade_id": "t1", "leg": "entry"},
+                 producer="test", subject="coid-1", recorded_at=now)
+    report = entry_caps_report(store, cfg, calendar, now)
+    assert report["allowed"] is True, report["reasons"]
+    assert report["limits"]["max_open_brackets"] is None
+    assert not any("max_open_brackets" in reason for reason in report["reasons"])
     store.close()
 
 

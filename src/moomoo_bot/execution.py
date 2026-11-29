@@ -110,9 +110,11 @@ class ExecutionEngine:
                             "side": side, "quantity": quantity}, priority)
 
     def author_exit(self, ticker: str, quantity: float, *, priority: str,
-                    reason: str, producer: str = "risk_engine") -> str:
+                    reason: str, producer: str = "risk_engine",
+                    side: str = "sell") -> str:
         """Deterministic exit (§9.4/§13): authored without agents, fast-tracked
-        to approved — the only state from which an order may be created."""
+        to approved — the only state from which an order may be created.
+        `side` is buy only when covering a short position."""
         did = create_decision(self._store, producer=producer,
                               trigger={"kind": priority, "reason": reason},
                               config_snapshot=self._config.as_dict(),
@@ -120,7 +122,7 @@ class ExecutionEngine:
         for state in ("validated", "risk_checked", "approved"):
             self._transition(did,state, actor=producer,
                               reason=f"deterministic exit: {reason}")
-        self.queue_decision(did, priority=priority, side="sell", quantity=quantity)
+        self.queue_decision(did, priority=priority, side=side, quantity=quantity)
         return did
 
     def drain(self) -> list[str]:
@@ -188,21 +190,26 @@ class ExecutionEngine:
                    and self._order_state(rec.id) not in TERMINAL_ORDER_STATES
                    for rec in self._store.query(type="order", limit=10000))
 
-    def has_pending_exit(self, ticker: str) -> bool:
-        """True when a sell for the ticker is live, partial, or MOO-queued."""
-        if any(m["ticker"] == ticker for m in self._moo_queue):
+    def has_pending_exit(self, ticker: str, side: str | None = None) -> bool:
+        """True when a closing order for the ticker is live, partial, or
+        MOO-queued. Defaults to sells (the long side); a short bracket passes
+        side="buy" so its cover is distinguished from unrelated buys."""
+        side = side or "sell"
+        if any(m["ticker"] == ticker and (m.get("side") or "sell") == side
+               for m in self._moo_queue):
             return True
         return any(rec.payload.get("ticker") == ticker
-                   and rec.payload.get("side") == "sell"
+                   and rec.payload.get("side") == side
                    and self._order_state(rec.id) not in TERMINAL_ORDER_STATES
                    for rec in self._store.query(type="order", limit=10000))
 
-    def pending_exit_is_fragile(self, ticker: str) -> bool:
-        """A resting marketable-limit or partial sell can be cancelled by engine
-        policy (timeout / cancel_remainder); a MOO or market sell fills reliably."""
+    def pending_exit_is_fragile(self, ticker: str, side: str | None = None) -> bool:
+        """A resting marketable-limit or partial exit can be cancelled by engine
+        policy (timeout / cancel_remainder); a MOO or market exit fills reliably."""
+        side = side or "sell"
         for rec in self._store.query(type="order", limit=10000):
             p = rec.payload
-            if p.get("ticker") != ticker or p.get("side") != "sell":
+            if p.get("ticker") != ticker or p.get("side") != side:
                 continue
             state = self._order_state(rec.id)
             if state in ("submitted", "accepted", "partially_filled") and (
@@ -210,12 +217,15 @@ class ExecutionEngine:
                 return True
         return False
 
-    def cancel_ticker_exits(self, ticker: str, reason: str) -> None:
-        """Cancel a ticker's pending sells (live + MOO) so flatten can re-author
-        a preempting exit for the residual position (§13)."""
+    def cancel_ticker_exits(self, ticker: str, reason: str,
+                            side: str | None = None) -> None:
+        """Cancel a ticker's pending exits (live + MOO) so flatten can re-author
+        a preempting exit for the residual position (§13). `side` defaults to
+        sells; short covers pass side="buy"."""
+        side = side or "sell"
         keep = []
         for moo in self._moo_queue:
-            if moo["ticker"] == ticker:
+            if moo["ticker"] == ticker and (moo.get("side") or "sell") == side:
                 self._order_transition(moo["order_id"], "cancelled", actor="operator", reason=reason)
                 if current_state(self._store, moo["decision_id"]) == "approved":
                     self._transition(moo["decision_id"], "abandoned", actor="operator", reason=reason)
@@ -224,7 +234,7 @@ class ExecutionEngine:
         self._moo_queue = keep
         for rec in self._store.query(type="order", limit=10000):
             p = rec.payload
-            if p.get("ticker") != ticker or p.get("side") != "sell":
+            if p.get("ticker") != ticker or p.get("side") != side:
                 continue
             state = self._order_state(rec.id)
             if state in TERMINAL_ORDER_STATES or state == "created":
@@ -294,9 +304,9 @@ class ExecutionEngine:
                         ticker, proposal.payload["target_weight"], snapshot)
                     if order is not None:
                         side, quantity = order["side"], order["quantity"]
-            if side == "sell" and quantity and quantity > 0:
+            if side in ("buy", "sell") and quantity and quantity > 0:
                 return self._queue_moo(did, ticker, quantity, item,
-                                       reason="awaiting fresh data")
+                                       reason="awaiting fresh data", side=side)
             self._pending_exits.append(item)
             log.info("exit %s held for fresh data (kept approved, §9.4)", did)
             return "awaiting_fresh"
@@ -347,15 +357,16 @@ class ExecutionEngine:
                 return "factor_cap"
 
         if not self._calendar.is_regular_session(now) and not self._extended:
-            if side == "sell":
-                return self._queue_moo(did, ticker, quantity, item)
+            if side in ("buy", "sell"):
+                return self._queue_moo(did, ticker, quantity, item, side=side)
             self._abandon(did, "entries are regular-session only")
             return "outside_session"
 
         return self._place_order(did, ticker, side, quantity, snapshot, expires_at, item)
 
     def _queue_moo(self, did: str, ticker: str, quantity: float, item: dict, *,
-                   reason: str = "outside regular session") -> str:
+                   reason: str = "outside regular session",
+                   side: str = "sell") -> str:
         """Outside-session exits queue as market-on-open, recorded as such (§10.4)."""
         if quantity <= 0:
             self._abandon(did, f"exit queued without quantity: {reason}")
@@ -364,7 +375,7 @@ class ExecutionEngine:
         coid = derive_client_order_id(did, attempt)
         oid = self._store.append(
             "order", {"client_order_id": coid, "decision_id": did, "ticker": ticker,
-                      "side": "sell", "quantity": quantity, "order_type": "market",
+                      "side": side, "quantity": quantity, "order_type": "market",
                       "initial_state": "created", "queued_moo": True, "attempt": attempt,
                       "priority": item.get("priority"),
                       "trade_id": None, "leg": None, "trigger_price": None,
@@ -373,8 +384,8 @@ class ExecutionEngine:
             links=[{"rel": "decision", "id": did}])
         self._moo_queue.append({"decision_id": did, "order_id": oid, "ticker": ticker,
                                 "quantity": quantity, "client_order_id": coid,
-                                "attempt": attempt, "item": item})
-        log.info("%s: %s sell %s queued market-on-open", reason, ticker, quantity)
+                                "attempt": attempt, "item": item, "side": side})
+        log.info("%s: %s %s %s queued market-on-open", reason, ticker, side, quantity)
         return "queued_moo"
 
     def submit_moo_exits(self) -> list[str]:
@@ -402,13 +413,14 @@ class ExecutionEngine:
             expires = self._decision_expires_at(did) or self._now()
             try:
                 outcome = self._place_order(
-                    did, moo["ticker"], "sell", moo["quantity"], snapshot, expires,
-                    moo["item"], order_id=moo["order_id"], attempt=moo["attempt"])
+                    did, moo["ticker"], moo.get("side") or "sell", moo["quantity"],
+                    snapshot, expires, moo["item"], order_id=moo["order_id"],
+                    attempt=moo["attempt"])
             except Exception as exc:  # one bad item must not drop or trap the queue
                 log.error("MOO exit for %s failed (%s) — kept for retry",
                           moo["ticker"], exc)
                 if self._alert:
-                    self._alert(f"After-hours sell-at-open order for {moo['ticker']} "
+                    self._alert(f"After-hours exit-at-open order for {moo['ticker']} "
                                 f"failed — will retry: {exc}")
                 index += 1
                 continue
@@ -789,8 +801,10 @@ class ExecutionEngine:
                         "decision_id": p["decision_id"], "order_id": rec.id,
                         "ticker": p["ticker"], "quantity": p["quantity"],
                         "client_order_id": p["client_order_id"], "attempt": p["attempt"],
+                        "side": p.get("side") or "sell",
                         "item": {"decision_id": p["decision_id"], "priority": priority,
-                                 "side": "sell", "quantity": p["quantity"]}})
+                                 "side": p.get("side") or "sell",
+                                 "quantity": p["quantity"]}})
                 continue
             coid = p["client_order_id"]
             status = by_coid.get(coid)

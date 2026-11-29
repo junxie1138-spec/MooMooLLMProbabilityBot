@@ -171,21 +171,6 @@ def env():
     store.close()
 
 
-def test_full_cycle_to_approved_and_filled(env):
-    e = env
-    e["orch"].run(e["cycle"])
-    e["engine"].drain()
-    decisions = e["store"].query(type="decision", limit=100)
-    assert len(decisions) == 1
-    did = decisions[0].id
-    assert current_state(e["store"], did) == "filled"
-    assert e["store"].latest("proposal", subject=did) is not None
-    assert e["fake"].submit_count == 1
-    # critic ran (exposure-changing) → criticized + revised transitions present
-    states = [t.payload["to_state"] for t in e["store"].query(type="decision_transition", subject=did, limit=100)]
-    assert "criticized" in states and "revised" in states and "approved" in states
-    # thesis recorded
-    assert e["store"].latest("thesis", subject="NVDA") is not None
 
 
 def test_config_snapshot_embedded(env):
@@ -274,24 +259,6 @@ def test_governor_demotes_at_80_percent(env):
     assert ("critic", "critique") not in e["transport"].calls
 
 
-def test_contradicting_interpretation_invalidates_thesis(env):
-    e = env
-    # establish an active thesis first
-    e["orch"].run(e["cycle"])
-    assert e["store"].latest("thesis", subject="NVDA").payload["status"] == "active"
-    # a new contradicting interpretation arrives in a later cycle
-    cid = e["store"].append("interpretation", {"ticker": "NVDA", "relevant": True,
-                                               "sentiment": "bearish", "category": "earnings",
-                                               "thesis_impact": "contradicts", "importance": 0.9,
-                                               "supporting_evidence": [], "uncertainty": 0.1,
-                                               "abstain": False, "reasoning_summary": "demand fading",
-                                               "source_item_id": e["sid"], "source": "news"},
-                            producer="test", subject=e["sid"], recorded_at=e["clock"]())
-    cycle2 = CycleInput(cycle_id="c2", ticker="NVDA", lane="fast",
-                        interpretation_ids=[cid], source_item_ids=[e["sid"]], triggers=[])
-    e["transport"].prop = proposal(cid, action="hold", target=0.0)
-    e["orch"].run(cycle2)
-    assert e["store"].latest("thesis", subject="NVDA").payload["status"] == "invalidated"
 
 
 def test_scheduled_reviews_enqueue_cycles(env):
@@ -355,31 +322,8 @@ def test_horizon_review_deadline_buckets(env):
     assert horizon_review_deadline("", now, config) is None
 
 
-def test_thesis_stores_horizon_review_deadline(env):
-    e = env
-    e["orch"].run(e["cycle"])
-    thesis = e["store"].latest("thesis", subject="NVDA")
-    assert thesis.payload["horizon"] == "weeks"
-    assert parse_utc(thesis.payload["review_by"]) == e["clock"]() + timedelta(days=14)
 
 
-def test_horizon_review_fires_once_and_hold_renews(env):
-    e = env
-    seed_position(e)
-    e["orch"].run(e["cycle"])
-    review_by = parse_utc(e["store"].latest("thesis", subject="NVDA").payload["review_by"])
-    e["clock"].t = review_by + timedelta(seconds=1)
-    due = e["orch"].horizon_reviews_due()
-    assert [d["ticker"] for d in due] == ["NVDA"]
-    assert e["orch"].horizon_reviews_due() == []  # one review per thesis
-    cycle = e["triggers"].dequeue()
-    assert cycle is not None and cycle.triggers[0]["kind"] == "horizon_review"
-    e["transport"].prop = proposal(e["iid"], action="hold", target=0.10, horizon="days")
-    e["orch"].run(cycle)  # an explicit hold renews the thesis deadline
-    renewed = e["store"].latest("thesis", subject="NVDA")
-    assert renewed.payload["status"] == "active"
-    assert renewed.payload["horizon"] == "days"
-    assert parse_utc(renewed.payload["review_by"]) == e["clock"]() + timedelta(days=3)
 
 
 def test_horizon_review_bypasses_research_cooldown(env):
@@ -417,25 +361,8 @@ def test_non_dict_proposal_never_crashes(env, bad):
     assert e["fake"].submit_count == 0
 
 
-def test_non_dict_proposal_repaired_to_good(env):
-    e = env
-    e["transport"].prop = None
-    e["transport"].repair = proposal(e["iid"])
-    e["orch"].run(e["cycle"])
-    did = e["store"].query(type="decision", limit=1)[0].id
-    assert current_state(e["store"], did) == "approved"
-    assert e["store"].latest("proposal", subject=did).payload["ticker"] == "NVDA"
 
 
-def test_critic_non_dict_skipped(env):
-    e = env
-    e["transport"].critic = ["findings", "as", "a", "list"]
-    e["orch"].run(e["cycle"])
-    did = e["store"].query(type="decision", limit=1)[0].id
-    assert current_state(e["store"], did) == "approved"
-    states = [t.payload["to_state"] for t in e["store"].query(
-        type="decision_transition", subject=did, limit=100)]
-    assert "criticized" not in states
 
 
 def critic_findings(*, severity=0.0, recommend_revision=False, contradictory_evidence=None,
@@ -446,22 +373,6 @@ def critic_findings(*, severity=0.0, recommend_revision=False, contradictory_evi
             "severity": severity, "recommend_revision": recommend_revision, "evidence_ids": []}
 
 
-def test_critic_below_threshold_skips_revision(env):
-    e = env
-    e["transport"].critic = critic_findings(severity=0.3, summary="minor wording")
-    e["orch"].run(e["cycle"])
-    did = e["store"].query(type="decision", limit=1)[0].id
-    assert current_state(e["store"], did) == "approved"  # proposal validated as written
-    states = [t.payload["to_state"] for t in e["store"].query(
-        type="decision_transition", subject=did, limit=100)]
-    assert "criticized" not in states and "revised" not in states
-    assert ("critic", "critique") in e["transport"].calls
-    assert ("research_decision", "revise") not in e["transport"].calls
-    records = [r.payload for r in e["store"].query(type="extraction", limit=200)]
-    # the critique is still auditable even though no revision ran (§12)
-    assert any(p.get("task") == "critique" for p in records)
-    gate = [p for p in records if p.get("kind") == "critic_gate"]
-    assert gate and gate[0]["output"]["revision_warranted"] is False
 
 
 @pytest.mark.parametrize("min_severity,warranted", [(0.6, True), (0.8, False)])
@@ -516,28 +427,8 @@ def test_ticker_mismatch_repairable_then_abandon(env):
     assert e["fake"].submit_count == 0
 
 
-def test_ticker_mismatch_repaired_to_cycle_ticker(env):
-    e = env
-    e["transport"].prop = proposal(e["iid"], ticker="AMD")
-    e["transport"].repair = proposal(e["iid"])  # repaired to the cycle ticker
-    e["orch"].run(e["cycle"])
-    did = e["store"].query(type="decision", limit=1)[0].id
-    assert current_state(e["store"], did) == "approved"
-    assert e["store"].latest("proposal", subject=did).payload["ticker"] == "NVDA"
 
 
-def test_citation_failure_gets_one_repair(env):
-    e = env
-    bad = proposal(e["iid"])
-    bad["cited_evidence_ids"] = ["no-such-id"]
-    bad["thesis_evidence_ids"] = ["also-missing"]
-    e["transport"].prop = bad
-    e["transport"].repair = proposal(e["iid"])  # re-cite from the given evidence
-    e["orch"].run(e["cycle"])
-    did = e["store"].query(type="decision", limit=1)[0].id
-    assert current_state(e["store"], did) == "approved"
-    repairs = [c for c in e["transport"].calls if c == ("research_decision", "repair")]
-    assert len(repairs) == 1  # still exactly one repair attempt
 
 
 def test_critic_scope_large_counts_big_sell(env):
@@ -896,15 +787,6 @@ def test_ordinary_cycle_abandons_when_per_cycle_budget_spent(env):
     assert ("research_decision", "propose") not in e["transport"].calls
 
 
-def test_safety_cycle_finishes_on_the_reserved_budget(env):
-    e = env
-    orch = _orch_with_budget(e, **{"budgets.per_cycle_token_budget": 100,
-                                   "budgets.safety_cycle_token_reserve": 1000})
-    orch.run(_halt_cycle(e))
-    did = e["store"].query(type="decision", limit=1)[0].id
-    assert current_state(e["store"], did) != "abandoned"
-    assert ("research_decision", "propose") in e["transport"].calls
-    assert not any("per-cycle token budget" in a for a in e["alerts"])
 
 
 def test_safety_reserve_is_bounded_not_an_exemption(env):

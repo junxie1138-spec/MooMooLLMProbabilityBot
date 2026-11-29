@@ -1,5 +1,11 @@
 # Implementation Plan v2 — Probability-Assignment Order Engine
 
+> **Historical design record (superseded).** This plan describes the retired QCA
+> long-bracket entry path. The running application uses the deterministic
+> directional strategy; the probability forecaster is unregistered and cannot
+> authorize an entry. See the [README](../README.md) and
+> [runbook](runbook.md) for current operation.
+
 **Source PRD:** `docs/PRD_Probability_Order_Placement_v2.md` (v2.0)
 **Codebase:** `MooMooLLMProbabilityBot/` — existing Python 3.12 asyncio app, SQLite evidence store, MooMoo MCP broker, Qoder Cloud Agents
 **Supersedes:** the probability-entry portions of `docs/implementation-plan.md` (v1 plan); the leaderboard, risk, competition, and measurement work from that plan is retained.

@@ -13,7 +13,7 @@ import logging
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -21,7 +21,7 @@ from typing import Any
 from jsonschema import Draft202012Validator, ValidationError
 
 from .calendar import MarketCalendar
-from .clock import now_utc, parse_utc, to_utc_iso
+from .clock import ET, now_utc, parse_utc, to_et, to_utc, to_utc_iso
 from .competition import CompetitionGuard, instrument_eligibility
 from .config import ConfigSnapshot
 from .portfolio import PortfolioState, PortfolioSnapshot
@@ -32,9 +32,53 @@ from .store.store import EvidenceStore
 log = logging.getLogger(__name__)
 
 KILL_PROVENANCE = provenance_key("portfolio", "price_drawdown", "kill_switch")
+
+
+def _parse_cutoff(value: Any, day) -> datetime | None:
+    """Contest cutoff as an ET wall-clock time on `day`; empty/invalid -> None."""
+    parts = str(value or "").strip().split(":")
+    if len(parts) != 2:
+        return None
+    try:
+        hour, minute = int(parts[0]), int(parts[1])
+        return datetime.combine(day, time(hour, minute), tzinfo=ET)
+    except ValueError:
+        return None
 _PROPOSAL_FIELDS = ("action", "ticker", "target_weight", "thesis", "thesis_evidence_ids",
                     "invalidation", "horizon", "confidence", "cited_evidence_ids",
-                    "reference_price", "probability_forecast_id")
+                    "reference_price", "probability_forecast_id",
+                    "directional_decision_id")
+
+# Every gate the directional entry decision must have evaluated before the
+# validator may authorize it. A missing or non-passed gate is a rejection.
+DIRECTIONAL_REQUIRED_GATES = (
+    "account_pinned",
+    "operator_clear",
+    "exchange_open",
+    "contest_cutoff",
+    "horizon_fits",
+    "instrument_eligible",
+    "leaderboard_row",
+    "fresh_quote",
+    "fresh_portfolio",
+    "fresh_metadata",
+    "valid_inputs",
+    "history",
+    "costs_supported",
+    "side_permitted",
+    "ev_buffer",
+    "deterministic_sizing",
+    "buying_power",
+    "min_notional",
+    "exposure",
+    "correlation",
+    "order_budget",
+    "daily_loss",
+    "drawdown",
+    "unknown_orders",
+    "duplicate_position",
+    "entry_caps",
+)
 
 
 @dataclass
@@ -63,21 +107,35 @@ _AGENT_CONTRACTS = {
     "critic": "critic_findings",
     "portfolio_manager": "portfolio_assessment",
 }
+_TASK_CONTRACTS = {
+    ("portfolio_manager", "allocate"): "portfolio_allocation",
+    ("portfolio_manager", "repair"): "portfolio_allocation",
+}
+
+
+def _contract_name(role: str, task: str | None) -> str:
+    name = _TASK_CONTRACTS.get((role, task)) or _AGENT_CONTRACTS.get(role)
+    if name is None:
+        raise KeyError(role)
+    return name
 
 
 @lru_cache(maxsize=None)
-def _agent_validator(role: str) -> Draft202012Validator:
-    path = Path(__file__).with_name("contracts") / f"{_AGENT_CONTRACTS[role]}.schema.json"
+def _agent_validator(role: str, task: str | None = None) -> Draft202012Validator:
+    path = (Path(__file__).with_name("contracts")
+            / f"{_contract_name(role, task)}.schema.json")
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 
 def validate_agent_output(role: str, raw: Any, context: dict, *,
-                          strict_evidence: bool = True) -> list[str]:
+                          strict_evidence: bool = True,
+                          task: str | None = None) -> list[str]:
     """Schema + ticker + citation validation. With strict_evidence=False an
     unknown citation is stripped instead of rejected; the dropped ids are
-    returned so the caller can audit them."""
+    returned so the caller can audit them. `task` selects a task-specific
+    contract when a role owns more than one (portfolio_manager allocation)."""
     try:
-        _agent_validator(role).validate(raw)
+        _agent_validator(role, task).validate(raw)
     except ValidationError as exc:
         raise SchemaError(f"{role}: {exc.message}") from exc
     if "ticker" in raw and "ticker" in context and raw["ticker"] != context["ticker"]:
@@ -149,13 +207,28 @@ class ProposalValidator:
     # -- sizing (§8.1: target weight, idempotent) ---------------------------------
 
     def size_order(self, ticker: str, target_weight: float,
-                   snapshot: PortfolioSnapshot) -> dict[str, Any] | None:
+                   snapshot: PortfolioSnapshot, *, side: str = "long"
+                   ) -> dict[str, Any] | None:
+        """Target-weight order sizing. Long is the default and unchanged; a
+        short sizes a NEGATIVE target position so the order is a sell-to-open."""
         quote = snapshot.quotes.get(ticker)
         if quote is None or quote.price <= 0 or snapshot.account.equity <= 0:
             return None
         price = quote.price
         pos = next((p for p in snapshot.positions if p.ticker == ticker), None)
         current_qty = pos.quantity if pos else 0.0
+        if side == "short":
+            target_qty = target_weight * snapshot.account.equity / price
+            if not self._fractional:
+                target_qty = math.floor(target_qty)
+            delta = -target_qty - current_qty
+            if delta >= 0:
+                return None
+            qty = -delta if self._fractional else math.floor(-delta)
+            if qty <= 0 or qty * price < self._min_notional:
+                return None
+            return {"ticker": ticker, "side": "sell", "quantity": qty,
+                    "price": price, "notional": qty * price}
         target_qty = target_weight * snapshot.account.equity / price
         if not self._fractional:
             target_qty = math.floor(target_qty)
@@ -318,13 +391,13 @@ class ProposalValidator:
         if proposal.action in ("hold", "no-action"):
             return ValidationResult(True)  # caller terminates the decision abandoned
 
-        if (self._config.get("strategy.engine", "leaderboard") == "probability"
-                and proposal.action == "buy"):
-            # Probability mode has one entry path; advisory agents cannot bypass it.
-            if not proposal.probability_forecast_id:
+        if proposal.action in ("buy", "short"):
+            # One entry path: a stored directional decision is the only entry
+            # authority. Research/legacy proposals cannot authorize risk.
+            if not proposal.directional_decision_id:
                 return ValidationResult(False, [
-                    "probability entry requires probability_forecast_id"])
-            violations = self._probability_entry_violations(
+                    f"{proposal.action} requires directional_decision_id"])
+            violations = self._directional_entry_violations(
                 raw, proposal, decision_started_at)
             if violations:
                 return ValidationResult(False, violations)
@@ -346,21 +419,68 @@ class ProposalValidator:
             return ValidationResult(False, [f"stale or missing quote for {proposal.ticker}"])
         self._update_peak(snapshot.account.equity)
 
-        order = self.size_order(proposal.ticker, proposal.target_weight, snapshot)
+        order = self.size_order(
+            proposal.ticker, proposal.target_weight, snapshot,
+            side="short" if proposal.action == "short" else "long")
         if order is None:
             quote = snapshot.quotes.get(proposal.ticker)
             if quote is None:
                 return ValidationResult(False, [f"no quote for {proposal.ticker}"])
             return ValidationResult(True)  # at target or below min notional: no-op
 
-        if order["side"] != proposal.action:
+        expected_side = "sell" if proposal.action == "short" else proposal.action
+        if order["side"] != expected_side:
             return ValidationResult(False, [
                 f"schema: action {proposal.action!r} sizes a {order['side']} order"],
                 repairable=True)
 
+        if proposal.action == "short":
+            # A short entry is a sell-to-open: it consumes no cash, so the
+            # buying-power check does not apply, but every entry gate does.
+            pos = next((p for p in snapshot.positions
+                        if p.ticker == proposal.ticker), None)
+            if pos is not None and pos.quantity > 0:
+                return ValidationResult(False, [
+                    "short entry refused: an existing long position would be flipped"])
+            if self._entry_gate is not None:
+                blocked = self._entry_gate(proposal.ticker)
+                if blocked:
+                    return ValidationResult(False, [f"entry gate: {blocked}"])
+            if not self._portfolio.entries_allowed():
+                return ValidationResult(False, ["entries blocked: gateway down or stale state"])
+            if self.daily_loss_blocked(snapshot):
+                return ValidationResult(False, ["daily loss stop active"])
+            if self.kill_switch_blocked(snapshot):
+                return ValidationResult(False, ["drawdown kill switch active (operator resumes)"])
+            eligible, why = instrument_eligibility(
+                snapshot.instruments.get(proposal.ticker), order["price"],
+                self._competition.rules, self._now())
+            if not eligible:
+                return ValidationResult(False, [f"competition universe: {why}"])
+            if not self._competition.order_budget_available():
+                return ValidationResult(False, [
+                    f"competition: {self._competition.rules.max_executed_orders_per_day} "
+                    f"executed orders/day reached"])
+            if self._competition.position_cap_breach(proposal.ticker, snapshot):
+                return ValidationResult(False, [
+                    f"competition: {self._competition.rules.max_positions} position cap reached"])
+            if self._competition.single_stock_breach(proposal.ticker, snapshot, order["notional"]):
+                return ValidationResult(False, [
+                    f"competition: single-stock exposure would exceed "
+                    f"{self._competition.rules.max_single_stock_pct:.0%}"])
+            breach = self.factor_breach(proposal.ticker, proposal.target_weight, snapshot)
+            if breach:
+                return ValidationResult(False, [f"factor concentration cap breached: {breach}"])
+            return ValidationResult(True, orders=[order])
+
         if order["side"] == "buy":
             # the bot's own rank gate fires before the competition wall: only a
             # confirmed top-5 name may add risk. Exits never reach this branch.
+            existing = next((p for p in snapshot.positions
+                             if p.ticker == proposal.ticker), None)
+            if existing is not None and existing.quantity < 0:
+                return ValidationResult(False, [
+                    "long entry refused: the broker position is short"])
             if self._entry_gate is not None:
                 blocked = self._entry_gate(proposal.ticker)
                 if blocked:
@@ -394,12 +514,18 @@ class ProposalValidator:
                 return ValidationResult(False, [f"factor concentration cap breached: {breach}"])
             reserve = self._competition.cost_reserve(order["notional"])
             needed = order["notional"] + reserve
-            if needed > snapshot.account.cash + sells_proceeds:
+            # Short proceeds credit the broker cash balance but are not free
+            # cash for a long: subtract them before checking buying power.
+            short_proceeds = sum(-p.market_val for p in snapshot.positions
+                                 if p.quantity < 0)
+            available_cash = max(0.0, snapshot.account.cash - short_proceeds)
+            if needed > available_cash + sells_proceeds:
                 return ValidationResult(False, [
                     f"insufficient buying power: need {needed:.2f} "
                     f"(incl. {reserve:.2f} simulator cost reserve), "
-                    f"cash {snapshot.account.cash:.2f} + sell proceeds {sells_proceeds:.2f}"])
-            if sells_proceeds > 0 and needed > snapshot.account.cash:
+                    f"cash {available_cash:.2f} net of short proceeds "
+                    f"{short_proceeds:.2f} + sell proceeds {sells_proceeds:.2f}"])
+            if sells_proceeds > 0 and needed > available_cash:
                 order["funded_by_sells"] = True  # funded pair: sells submit first
         else:
             pos = next((p for p in snapshot.positions if p.ticker == proposal.ticker), None)
@@ -408,52 +534,183 @@ class ProposalValidator:
                 return ValidationResult(False, ["long-only: sell exceeds position"])
         return ValidationResult(True, orders=[order])
 
-    def _probability_entry_violations(self, raw: dict[str, Any], proposal: Proposal,
+    def _directional_entry_violations(self, raw: dict[str, Any], proposal: Proposal,
                                       decision_started_at: datetime) -> list[str]:
-        """§11 probability-mode buy checks: the forecast is the authority, the
-        weight must equal the deterministic sizing output, and the scope hashes
-        on the proposal must match the stored forecast."""
-        record = self._store.get(str(proposal.probability_forecast_id))
-        if record is None or record.type != "forecast":
-            return ["probability: forecast record not found"]
+        """Directional mode: the stored entry decision is the only authority.
+        It must be current, complete, identity-matched and still inside its
+        horizon; the size must be the deterministic output for its weight."""
+        record = self._store.get(str(proposal.directional_decision_id))
+        if record is None or record.type != "entry_decision":
+            return ["directional: entry decision record not found"]
         if self._store.is_superseded(record.id):
-            return ["probability: forecast is superseded"]
+            return ["directional: entry decision is superseded"]
         payload = record.payload
         violations: list[str] = []
         if payload.get("ticker") != proposal.ticker:
             violations.append(
-                f"probability: forecast ticker {payload.get('ticker')!r} != "
+                f"directional: decision ticker {payload.get('ticker')!r} != "
                 f"proposal ticker {proposal.ticker!r}")
-        if payload.get("action") != "buy":
-            violations.append("probability: forecast action is not buy")
-        trace = payload.get("gate_trace") or []
-        failed = [gate.get("gate") for gate in trace if not gate.get("passed")]
-        if not trace:
-            violations.append("probability: forecast gate trace is empty")
-        elif failed:
-            violations.append(f"probability: forecast gates not passed: {failed}")
-        issues = payload.get("validation_issues") or []
-        if issues:
+        expected_action = "short" if proposal.action == "short" else "buy"
+        expected_side = "short" if expected_action == "short" else "long"
+        if (payload.get("action") != expected_action
+                or payload.get("side") != expected_side):
             violations.append(
-                f"probability: forecast validation_issues recorded: {issues}")
+                f"directional: decision does not authorize a {expected_side} "
+                f"{expected_action} entry")
+        if str(payload.get("account_id")) != str(
+                self._config.get("broker.paper_acc_id", "")):
+            violations.append("directional: decision was made for a different account")
+        if payload.get("status") != "pending":
+            violations.append(
+                f"directional: decision status is {payload.get('status')!r}, not pending")
+        for key, config_key in (("strategy_version", "probability.directional.strategy_version"),
+                                ("model_version", "probability.directional.model_version"),
+                                ("exit_policy", "probability.directional.exit_policy")):
+            expected = self._config.get(config_key)
+            if expected is None or payload.get(key) != expected:
+                violations.append(f"directional: {key} does not match the running config")
+        if payload.get("config_hash") != self._config.hash:
+            violations.append("directional: decision was made under a different config")
+        gates = payload.get("gates") or []
+        by_name = {gate.get("gate"): gate.get("status") for gate in gates
+                   if isinstance(gate, dict)}
+        missing = [name for name in DIRECTIONAL_REQUIRED_GATES if name not in by_name]
+        failed = [name for name, status in by_name.items() if status != "passed"]
+        if missing:
+            violations.append(f"directional: required gates missing: {missing}")
+        if failed:
+            violations.append(f"directional: gates not passed: {failed}")
         try:
             as_of = parse_utc(str(payload["as_of"]))
         except (KeyError, ValueError, TypeError):
-            return violations + ["probability: forecast as_of is invalid"]
-        ttl = float(self._config.get(
-            "probability.forecast_ttl_seconds",
-            self._config.get("execution.decision_ttl_seconds", 1800)))
-        if (decision_started_at - as_of).total_seconds() > ttl:
-            violations.append("probability: forecast outside its TTL")
-        sizing_weight = (payload.get("sizing") or {}).get("target_weight")
+            return violations + ["directional: decision as_of is invalid"]
+        started = to_utc(decision_started_at)
+        if as_of > started + timedelta(seconds=1):
+            violations.append("directional: decision timestamp is in the future")
+        ttl = float(self._config.get("probability.directional.decision_ttl_seconds", 900))
+        if (started - as_of).total_seconds() > ttl:
+            violations.append("directional: decision outside its TTL")
+        try:
+            deadline = parse_utc(str(payload["deadline"]))
+        except (KeyError, ValueError, TypeError):
+            return violations + ["directional: decision deadline is invalid"]
+        if started >= deadline:
+            violations.append("directional: decision horizon already elapsed")
+        buffer = timedelta(minutes=float(
+            self._config.get("probability.session_exit_buffer_minutes", 5)))
+        close_dt = self._calendar.session(to_et(started).date()).close_dt()
+        cutoff = _parse_cutoff(self._config.get(
+            "probability.directional.contest_cutoff_et", ""), to_et(started).date())
+        if close_dt is None or cutoff is None:
+            violations.append("directional: session close or contest cutoff unavailable")
+        else:
+            if deadline + buffer > min(close_dt, cutoff):
+                violations.append(
+                    "directional: decision horizon no longer fits before close/cutoff")
+        sizing = payload.get("sizing") or {}
+        sizing_weight = sizing.get("target_weight")
         if sizing_weight is None or abs(
                 float(sizing_weight) - proposal.target_weight) > 1e-9:
             violations.append(
-                "probability: target_weight was not produced by deterministic sizing")
-        for key in ("geometry_hash", "screen_hash"):
-            if raw.get(key) != payload.get(key):
+                "directional: target_weight was not produced by deterministic sizing")
+        allocation_id = payload.get("allocation_id")
+        if allocation_id:
+            violations.extend(self._allocation_violations(
+                str(allocation_id), payload, proposal, sizing))
+        elif (sizing.get("deterministic_target_weight") is not None
+              and abs(float(sizing["deterministic_target_weight"])
+                      - proposal.target_weight) > 1e-9):
+            violations.append(
+                "directional: target_weight was changed without an accepted "
+                "portfolio-manager allocation")
+        snapshot = self._portfolio.ensure_fresh()
+        if snapshot is None or not snapshot.is_fresh(self._now(), self._stale_seconds):
+            return violations + ["stale or missing portfolio snapshot"]
+        quote = snapshot.quotes.get(proposal.ticker)
+        decision_price = payload.get("quote_price")
+        if quote is None or decision_price is None:
+            violations.append("directional: no quote to recheck the decision price")
+        else:
+            drift_bp = abs(float(quote.price) / float(decision_price) - 1.0) * 10_000
+            max_drift = float(self._config.get(
+                "probability.directional.max_validation_drift_bp", 100.0))
+            if drift_bp > max_drift:
                 violations.append(
-                    f"probability: {key} on the proposal does not match the forecast")
+                    f"directional: price drifted {drift_bp:.1f}bp from the decision "
+                    f"(limit {max_drift:.1f}bp)")
+        return violations
+
+    def _allocation_violations(self, allocation_id: str, decision: dict[str, Any],
+                               proposal: Proposal, sizing: dict[str, Any]
+                               ) -> list[str]:
+        record = self._store.get(allocation_id)
+        if record is None or record.type != "portfolio_allocation":
+            return ["directional: portfolio-manager allocation record not found"]
+        if self._store.is_superseded(record.id):
+            return ["directional: portfolio-manager allocation is superseded"]
+        payload = record.payload
+        violations: list[str] = []
+        if payload.get("decision_id") != decision.get("decision_id"):
+            violations.append(
+                "directional: allocation belongs to a different decision")
+        if payload.get("ticker") != proposal.ticker:
+            violations.append("directional: allocation ticker does not match")
+        if payload.get("side") != decision.get("side"):
+            violations.append("directional: allocation side does not match the decision")
+        if payload.get("validation_result") != "accepted":
+            violations.append(
+                "directional: portfolio-manager allocation was not accepted")
+        if payload.get("action") != "allocate":
+            violations.append(
+                "directional: portfolio-manager allocation does not authorize an entry")
+        allocated = payload.get("target_weight")
+        try:
+            allocated_ok = (allocated is not None
+                            and abs(float(allocated) - proposal.target_weight) <= 1e-9)
+        except (TypeError, ValueError):
+            allocated_ok = False
+        if not allocated_ok:
+            violations.append(
+                "directional: allocated target_weight does not match the proposal")
+        if payload.get("horizon_bars") != decision.get("horizon_bars"):
+            violations.append(
+                "directional: allocation horizon does not match the decision")
+        try:
+            stop_ok = abs(float(payload.get("stop_bp"))
+                          - float(decision.get("stop_bp"))) <= 1e-9
+        except (TypeError, ValueError):
+            stop_ok = False
+        if not stop_ok:
+            violations.append(
+                "directional: allocation stop does not match the decision")
+        baseline = sizing.get("deterministic_target_weight")
+        if baseline is None:
+            violations.append(
+                "directional: allocation changed sizing without a deterministic baseline")
+        else:
+            deterministic = payload.get("deterministic") or {}
+            expected_requested = sizing.get(
+                "deterministic_allocation_requested_weight", baseline)
+            try:
+                same_baseline = abs(float(deterministic.get("target_weight"))
+                                    - float(baseline)) <= 1e-9
+                requested = float(payload.get("requested_weight"))
+                requested_ok = abs(requested - float(expected_requested)) <= 1e-9
+                action = ("retain" if abs(float(allocated) - requested) <= 1e-9
+                          else "downsize" if float(allocated) < requested
+                          else "upsize")
+            except (TypeError, ValueError):
+                same_baseline = requested_ok = False
+                action = None
+            if not same_baseline:
+                violations.append(
+                    "directional: allocation baseline does not match deterministic sizing")
+            if not requested_ok:
+                violations.append(
+                    "directional: allocation requested weight does not match the baseline")
+            if action is None or payload.get("size_action") != action:
+                violations.append(
+                    "directional: allocation size_action does not match its weights")
         return violations
 
     def _factor_groups_now(self) -> list[FactorGroup]:
@@ -472,7 +729,8 @@ class ProposalValidator:
         equity = snapshot.account.equity
         if equity <= 0:
             return "equity unavailable"
-        held = {p.ticker: p.market_val / equity for p in snapshot.positions}
+        held = {p.ticker: abs(p.market_val) / equity for p in snapshot.positions
+                if p.quantity != 0}
         for group in self._factor_groups_now():
             if ticker not in group.members:
                 continue
