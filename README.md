@@ -5,11 +5,13 @@ deterministic. A leaderboard still classifies candidates, but each 15-minute bar
 the bot scores every eligible name in the enabled directional baskets —
 low-volatility and high-volatility stocks, broad-market ETFs and leveraged ETFs —
 from pooled prior-session bar outcomes, requires a cost-adjusted positive expected
-value, and sizes a managed stop-risk position. The short side is fully implemented
-but ships **disabled**: the checked-in configuration trades long only and requires
-an explicit operator enablement plus a verified borrow rate before a sell-to-open
-can ever be submitted. LLM roles remain for news interpretation and advisory
-portfolio review. The `portfolio_manager` is the single in-loop allocation
+value, and sizes a managed stop-risk position. Both sides are implemented:
+shorts were armed by operator direction on 2026-11-27, with `shorts_enabled`, an
+operator-attested `short_capability_verified` and a 5 bp/day borrow assumption
+all set in the checked-in config. A qualifying short can therefore be submitted,
+but none has filled and no runtime borrow probe has ever been placed. LLM roles
+remain for news interpretation and advisory portfolio review. The
+`portfolio_manager` is the single in-loop allocation
 authority: it can downsize, retain, upsize inside a hard envelope, or decline a
 gate-passing candidate, but it cannot authorize an entry that failed a
 deterministic gate, pick a ticker or side, or compute the probability.
@@ -20,6 +22,16 @@ competition's costs and risk limits. Profitability is not assumed.
 
 Python 3.12+ · single-process asyncio runtime · SQLite evidence store · Qoder
 Cloud Agents for interpretation · MooMoo paper account · optional Telegram controls.
+
+## Competition submission package
+
+[SUBMISSION.md](SUBMISSION.md) is the judge-facing index. The evidence log —
+five weekly digests, the decision/trade summary and demo screenshots — lives in
+[submission/](submission/), and the demo-site source is [page/](page/). The ten
+Qoder Cloud Agent skills are bundled for upload as
+[qca-agent-skills.zip](qoder-agents/dist/qca-agent-skills.zip). The presentation
+deck slot in `submission/deck/` is still to be filled. Packaged zips are built
+locally into the gitignored `dist/` and are not part of the repository.
 
 ## Current implementation and operating mode
 
@@ -49,9 +61,9 @@ configured $100k initial challenge stake.
 | `probability.directional.instrument_types` | `[stock, etf]` | explicit admission allowlist; options, warrants and unknown types fail |
 | `probability.directional.distribution_families` | `stock: [low_vol, high_vol]`, `broad_etf: [broad_etf]`, `leveraged: [leveraged]` | each family pools only its own windows; ETF history is never mixed with stock or the other ETF family |
 | `probability.directional.ev_buffer_bp` | `5.0` | net EV must strictly exceed it |
-| `probability.directional.shorts_enabled` | `false` | master switch; false evaluates longs only and never submits a sell-to-open |
-| `probability.directional.short_capability_verified` | `false` | operator attestation that the paper account can borrow/short; no runtime probe is ever placed |
-| `probability.directional.short_borrow_bp_per_day` | `null` | positive daily borrow cost required for short EV and execution; a missing rate is never treated as zero |
+| `probability.directional.shorts_enabled` | `true` | master switch; `false` evaluates longs only and never submits a sell-to-open (armed 2026-11-27) |
+| `probability.directional.short_capability_verified` | `true` | operator attestation that the paper account can borrow/short; no runtime probe is ever placed |
+| `probability.directional.short_borrow_bp_per_day` | `5.0` | conservative daily borrow assumption, prorated by held minutes / 390; a missing rate is never treated as zero |
 | `probability.allocator.enabled` | `true` | routes the in-loop allocation review to `portfolio_manager`; a failed or invalid review rejects the entry |
 | `orchestrator.research_cycle.enabled` | `false` | advisory only; cannot buy |
 
@@ -190,17 +202,20 @@ refuse the already-approved candidate.
   anchored to the fill, a four-bar time exit, and a session-close buffer. There is
   no take-profit for new positions. A gap through the stop exits at the adverse
   open. Timed exits can win or lose.
-- **Short execution ships off.** The code path is complete — sell-to-open entry,
-  a protective stop above the actual fill, no take-profit, the same four-bar time
-  exit and session-close buffer, buy-to-cover exits capped to the reconciled
-  negative position, short EV net of entry, exit and prorated borrow cost over the
-  holding minutes, and negative-position recovery/reconciliation — but it runs only
-  when all three operator facts are set: `shorts_enabled: true`, a verified
+- **Short execution is armed, not proven.** The code path is complete —
+  sell-to-open entry, a protective stop above the actual fill, no take-profit,
+  the same four-bar time exit and session-close buffer, buy-to-cover exits capped
+  to the reconciled negative position, short EV net of entry, exit and prorated
+  borrow cost over the holding minutes, and negative-position
+  recovery/reconciliation. It runs only when all three operator facts are set:
+  `shorts_enabled: true`, an operator-attested
   `short_capability_verified: true`, and a positive `short_borrow_bp_per_day`.
-  Missing borrow leaves the short estimate unsupported rather than zero-cost; no
-  capability probe or probe order is ever placed. With shorts disabled, a
+  All three are set in the shipped config (2026-11-27); the borrow rate is a
+  conservative assumption prorated by held minutes, and no capability probe or
+  probe order has ever been placed. Missing borrow leaves the short estimate
+  unsupported rather than zero-cost. If an operator clears any one fact, a
   qualifying theoretical short is reported as `SHORT_UNAVAILABLE` and never
-  suppresses a valid long. When enabled, each ticker still gets at most one side:
+  suppresses a valid long. Each ticker still gets at most one side:
   the higher qualifying net EV wins (ties stay long), so a long and a short can
   never share a ticker. Short exposure counts at absolute value against the same
   single-name, sector, cluster, basket and competition caps, and short proceeds are
@@ -290,13 +305,16 @@ These are the important current limitations:
   an inconsistent `size_action` or an uncalibrated horizon rejects the entry;
   there is no fallback buy. The contract reviews long and short candidates; a
   short is dispatched only when shorts are enabled with a positive borrow rate and
-  verified capability, and the shipped config keeps shorts disabled, so today
-  only longs reach it. An accepted allocation record describes the review-time
+  verified capability. The shipped config satisfies all three since 2026-11-27,
+  so a qualifying short now reaches the review, though no short entry has filled.
+  An accepted allocation record describes the review-time
   quote; the superseding
   `entry_decision` is authoritative for the final status, authorized quantity
   and horizon.
-- Native protection, measured broker order-count semantics, short execution, and
-  a documented full-session paper soak remain operational follow-ups.
+- Native protection, measured broker order-count semantics, a documented
+  full-session paper soak, and any short-fill evidence remain operational
+  follow-ups; short execution is enabled by operator direction but still
+  unproven.
 
 ## Setup and verification
 
@@ -364,7 +382,7 @@ understand managed bracket legs and can flag them as missing proposals.
 | [bars.py](src/moomoo_bot/bars.py), [calendar.py](src/moomoo_bot/calendar.py) | Completed bars, adjustment epochs, UTC storage and Eastern Time sessions |
 | [feeds.py](src/moomoo_bot/feeds.py), [interpret.py](src/moomoo_bot/interpret.py) | News/filings/macro ingestion and bounded evidence interpretation |
 | [discovery.py](src/moomoo_bot/discovery.py) | Daily stock screening and low/high-volatility basket refresh |
-| [qca_transport.py](src/moomoo_bot/qca_transport.py), [qoder-agents/](qoder-agents/), [contracts/](src/moomoo_bot/contracts/) | QCA session transport, active agent roles, and output contracts; the probability forecaster is retired |
+| [qca_transport.py](src/moomoo_bot/qca_transport.py), [qoder-agents/](qoder-agents/), [contracts/](src/moomoo_bot/contracts/) | QCA session transport, active agent roles, and output contracts; the probability forecaster is retired. The upload bundle is [qca-agent-skills.zip](qoder-agents/dist/qca-agent-skills.zip) |
 | [validation.py](src/moomoo_bot/validation.py), [execution.py](src/moomoo_bot/execution.py), [broker/](src/moomoo_bot/broker/) | Directional entry checks, durable intents, order reconciliation, paper-only broker transport |
 | [risk.py](src/moomoo_bot/risk.py), [operator.py](src/moomoo_bot/operator.py) | Risk observations, deterministic reductions/closes, pause/resume/flatten/kill |
 | [store/](src/moomoo_bot/store/), [measurement.py](src/moomoo_bot/measurement.py) | Append-only evidence, directional scans/decisions, allocator reviews, historical forecasts, trade histories and P&L reporting |
@@ -374,6 +392,8 @@ understand managed bracket legs and can flag them as missing proposals.
 | [Operator runbook](docs/runbook.md) | Startup, cutoff, first-decision inspection, halt/exit, recovery, diagnostics |
 | [v2 PRD](docs/PRD_Probability_Order_Placement_v2.md), [v2 implementation plan](docs/implementation-plan-v2.md) | Historical design records for the retired LLM long-bracket path; not a live acceptance certificate |
 | [Broker findings](docs/gate-findings-v2.md), [horizon findings](docs/horizon-findings-v2.md) | Dated measurement artifacts and unresolved operational gates |
+| [SUBMISSION.md](SUBMISSION.md), [submission/](submission/) | Judge-facing submission index; weekly digests, trade summary, demo screenshots and the deck slot |
+| [page/](page/) | Demo-site source (static site with local assets); packaged zips are built into the gitignored `dist/` |
 | [Original PRD](docs/Project_PRD_MooMoo.md), [original plan](docs/implementation-plan.md) | Historical architecture; superseded |
 
 The store adds `directional_scan`, `entry_decision`, and optional

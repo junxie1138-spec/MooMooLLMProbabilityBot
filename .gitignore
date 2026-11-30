@@ -7,3 +7,6 @@ __pycache__/
 .uv/
 uv.lock.bak
 .DS_Store
+/dist/
+page/.taste-skill/
+page/shots/

@@ -1,0 +1,17 @@
+Weekly digest — 2026-11-20 (generated 2026-11-20T16:00:00-05:00)
+Decisions: 0 over 0 trading days; sample_size_met=False, thesis_supported=False
+By lane: {}
+By outcome: {}
+Avg token cost/decision: 0
+Exposure: {'days': 5, 'time_in_cash': 1.0, 'avg_position_count': 0.0, 'avg_gross_exposure': 0.0, 'avg_holding_period': None, 'turnover': 0.0}
+vs control: strategy − control = +0.0000%/day, 95% CI [+0.0000%, +0.0000%], width 0.0000% (upper bound on edge; paper fills are optimistic)
+vs SPY: strategy − control = +0.0000%/day, 95% CI [+0.0000%, +0.0000%], width 0.0000% (upper bound on edge; paper fills are optimistic)
+Attribution total: 0.00 by lane {}
+Risk actions: 0
+Probability engine (separate from P&L attribution):
+  forecasts: 312 (buy 247, no-action 65); trades by state {}
+  labels: 264 labelled, 45 unlabelable; outcomes {'target_first': 4, 'stop_first': 28, 'neither': 232}
+  forecast mean realized R: -0.026
+  calibration fit-ed7e496346032634830ef1bc: w_model=0.0 (n=1, days=1) brier model/base/blend=0.8462/0.025390625/0.28711640625 ci=None objective=base_rate
+  drift: base
+paper fills optimistic — results are an upper bound on edge; control fee_model=broker, fee_per_trade=0

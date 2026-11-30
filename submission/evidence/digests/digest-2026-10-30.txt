@@ -1,0 +1,17 @@
+Weekly digest — 2026-10-30 (generated 2026-10-30T16:00:00-04:00)
+Decisions: 0 over 0 trading days; sample_size_met=False, thesis_supported=False
+By lane: {}
+By outcome: {}
+Avg token cost/decision: 0
+Exposure: {'days': 2, 'time_in_cash': 1.0, 'avg_position_count': 0.0, 'avg_gross_exposure': 0.0, 'avg_holding_period': None, 'turnover': 0.0}
+vs control: fewer than 2 days — no confidence interval
+vs SPY: fewer than 2 days — no confidence interval
+Attribution total: 0.00 by lane {}
+Risk actions: 0
+Probability engine (separate from P&L attribution):
+  forecasts: 0 (buy 0, no-action 0); trades by state {}
+  labels: 0 labelled, 0 unlabelable; outcomes {'target_first': 0, 'stop_first': 0, 'neither': 0}
+  calibration: no fitted scope yet
+  drift: none recorded
+  dream memory: none (no active version, 0 notes; last run none; report-only unless its live flag is on)
+paper fills optimistic — results are an upper bound on edge; control fee_model=configured, fee_per_trade=0

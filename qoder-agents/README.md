@@ -49,6 +49,7 @@ News, fundamental, and technical contracts have no `abstain` field: explain insu
 - `agent-configs/environment.json`: shared minimal Cloud Environment template.
 - `agent-configs/role-agent-matrix.yaml`: runtime role-to-skill/task reference.
 - `agent-configs/registry.yaml`: pasteable `agents` mapping for `config/config.yaml`, not a separate registry consumed at runtime. Merge it into the existing mapping rather than adding a duplicate YAML key.
+- `dist/qca-agent-skills.zip`: upload bundle holding one `.zip` per skill (the ten role folders, including the retired `portfolio-allocator` archive that must stay undeployed). `dist/qoder-agents-package.zip` is the full tree package; `dist/*.zip` also carry the earlier individual skill archives.
 - `fixtures/*.json`: synthetic output-shape and adversarial examples, not factual market claims. Supply matching evidence for `e1` and a feature record `f1` when testing. The interpretation example requires the exact article sentence: "Datacenter revenue beat consensus; guidance raised on the same call." Threshold examples have no evidence citations.
 
 Before any later manual integration, replace template skill IDs, null agent IDs, and `default` model with tested IDs/model, and pin the tested numeric skill/agent versions. Agent IDs and versions belong in ordinary configuration metadata, not secrets. Credentials remain in separate secrets and must not enter worker context; do not upload credentials, account identifiers, `config/secrets.yaml`, or the database.

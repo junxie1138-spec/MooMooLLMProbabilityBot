@@ -1,0 +1,2765 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-type="software" data-radius="round" data-buttons="pill" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3HornedBull: a probability trading bot for US equities</title>
+<meta name="description" content="A paper-only US equity bot whose deterministic four-bar distribution must clear costs, a 5 bp buffer and 26 gates before any order is allowed.">
+<meta name="page-type" content="software">
+<meta name="site-kind" content="software">
+<meta property="og:type" content="website">
+<meta property="og:title" content="3HornedBull: a probability trading bot for US equities">
+<meta property="og:description" content="A paper-only US equity bot with deterministic entries, a 26-gate decision record and one closed trade so far.">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#07060c">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@200..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<link rel="stylesheet" href="assets/ui/base.css">
+<style>
+:root {
+  /* client-pinned theme (probability-network brief): the supplied render's ice-rose and cyan
+     filaments over near-black plum, seen through smoked glass; paper is its daylight print.
+     cyan / rose / lavender data tones, Manrope; night only, no theme toggle */
+  color-scheme: light;
+  --p-bg: #f3ebe8; --p-surface: #f8f2ef; --p-ink: #241d26; --p-muted: #5b4c5a;
+  --p-accent: #0d6a74; --p-accent-ink: #f2faf9; --p-action: #2a1d2b; --p-action-ink: #fbf4f9;
+  --p-inv-bg: #0d0a13; --p-inv-surface: #16111d; --p-inv-ink: #f4eef4; --p-inv-muted: #cdc0cd;
+  --p-inv-accent: #e9a8c8; --p-inv-accent-ink: #22101a; --p-inv-action: #8fe3ee; --p-inv-action-ink: #06161a;
+  --font-display: "Manrope", "Manrope Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-text: "Manrope", "Manrope Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Manrope", "Manrope Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display-weight: 760;
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.045em;
+  --ly-scale: 1.1;
+  /* the glass: stage, cards, pills, rims and the inset highlight recipe */
+  --gd-stage: rgb(243 235 232 / 72%);
+  --gd-card: rgb(252 246 244 / 63%);
+  --gd-card-strong: rgb(253 249 247 / 86%);
+  --gd-pill: rgb(251 245 243 / 54%);
+  --gd-rim: rgb(255 252 250 / 74%);
+  --gd-edge-light: rgb(255 255 255 / 88%);
+  --gd-edge-shade: rgb(94 72 90 / 10%);
+  --gd-gloss: rgb(255 255 255 / 34%);
+  --gd-shadow: inset 1px 1px 1px var(--gd-edge-light), inset -1px -1px 1px var(--gd-edge-shade), inset 0 -2px 5px var(--gd-gloss), 0 18px 40px -20px rgb(66 44 62 / 30%);
+  --gd-card-shadow: inset 0 1px 0 var(--gd-edge-light), 0 10px 24px -14px rgb(66 44 62 / 24%);
+  --teal: #0d6a74; --coral: #9c2a58; --ochre: #5b3fa0;
+  --gd-photo-dim: saturate(.94) brightness(.92) contrast(1.03);
+  --gd-mat: transparent;
+  --gd-veil: radial-gradient(120% 90% at 12% -4%, rgb(233 168 200 / .28), transparent 56%),
+             radial-gradient(90% 70% at 88% 96%, rgb(143 227 238 / .22), transparent 60%),
+             linear-gradient(180deg, rgb(243 235 232 / .2), rgb(226 213 218 / .5));
+  --net-c1: #0d6a74; --net-c2: #9c2a58; --net-c3: #241d26;
+  /* the closing slab is the page's one lit ground: the render's daylight print, not the sand default */
+  --ground-bg: #e9dfe6; --ground-surface: #f2e9ef; --ground-ink: #241d26;
+  --ground-muted: #5b4c5a; --ground-accent: #9c2a58;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --p-bg: #07060c; --p-surface: #141019; --p-ink: #f3edf3; --p-muted: #c3b5c3;
+  --p-accent: #8fe3ee; --p-accent-ink: #06161a; --p-action: #d76d99; --p-action-ink: #1b0710;
+  --gd-stage: rgb(11 8 17 / 40%);
+  --gd-card: rgb(23 18 30 / 66%);
+  --gd-card-strong: rgb(27 21 35 / 84%);
+  --gd-pill: rgb(18 13 24 / 62%);
+  --gd-rim: rgb(243 237 243 / 12%);
+  --gd-edge-light: rgb(243 237 243 / 12%);
+  --gd-edge-shade: rgb(0 0 0 / 28%);
+  --gd-gloss: rgb(243 237 243 / 5%);
+  --gd-shadow: inset 1px 1px 1px var(--gd-edge-light), inset -1px -1px 1px var(--gd-edge-shade), inset 0 -2px 5px var(--gd-gloss), 0 18px 44px -20px rgb(0 0 0 / 62%);
+  --gd-card-shadow: inset 0 1px 0 var(--gd-edge-light), 0 10px 26px -14px rgb(0 0 0 / 52%);
+  --teal: #8fe3ee; --coral: #ef8bb4; --ochre: #b3a1ff;
+  --gd-photo-dim: saturate(1.05) brightness(.85) contrast(1.06);
+  --gd-mat: rgb(5 4 9 / .9);
+  --gd-veil: radial-gradient(120% 90% at 12% -4%, rgb(233 168 200 / .12), transparent 56%),
+             radial-gradient(90% 70% at 88% 96%, rgb(143 227 238 / .1), transparent 60%),
+             linear-gradient(180deg, rgb(7 6 12 / .2), rgb(7 6 12 / .5)),
+             radial-gradient(120% 100% at 50% 42%, transparent 44%, rgb(7 6 12 / .5) 88%),
+             radial-gradient(112% 104% at 50% 45%, transparent 52%, rgb(4 3 8 / .7) 92%, rgb(4 3 8 / .88) 100%);
+  --net-c1: #8fe3ee; --net-c2: #e9a8c8; --net-c3: #f3edf3;
+}
+html[data-radius="round"] { --r-sm: 10px; --r-md: 14px; --r-lg: 20px; --r-btn: 999px; }
+:root { --line: color-mix(in oklab, var(--ink) 14%, transparent); --line-strong: color-mix(in oklab, var(--ink) 25%, transparent); }
+</style>
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/letters-assemble/moment.js">
+<style>
+/* the windows: quiet micro-labels, no section hairlines on the glass */
+.sheet-meta { font-family: var(--font-text); font-size: var(--t-label); font-weight: 400; line-height: 1.45; color: var(--muted); letter-spacing: .01em; }
+main { position: relative; }
+.section-head--row > .sheet-meta { padding-bottom: 10px; }
+.mono { font-family: var(--font-text); }
+.sheet-list { margin: 0; padding: 0; list-style: none; }
+
+/* hero: the name and the thesis cover the first screen, the facts docked at its foot */
+.hero-notice { font-family: var(--font-text); font-size: 11px; font-weight: 700;
+  letter-spacing: .13em; text-transform: uppercase; color: var(--muted); }
+.hero-notice .sep { padding: 0 4px; }
+#hero .hero__in { justify-content: space-between; }
+#hero h1 { font-size: var(--ly-h1-word); line-height: .94; max-width: none; letter-spacing: var(--display-tracking-xl); }
+@media (max-width: 639px) { #hero h1 { font-size: clamp(42px, 12.3vw, 48px); } }
+#hero .hero-notice { margin-bottom: var(--s-4); }
+#hero .hero__lead { margin-top: var(--s-5); max-width: 46ch; font-size: clamp(19px, .55vw + 16px, 24px); line-height: 1.45; }
+#hero .hero__facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#hero .hero__facts > div { grid-column: auto; }
+#hero .hero__facts dd { font-variant-numeric: tabular-nums; }
+.bracket-window { position: relative; display: grid; grid-template-rows: 44px minmax(0, 1fr);
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; color: var(--ink); }
+.bracket-window__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 0 18px; border-bottom: 1px solid var(--line); }
+.bracket-window__bar > span:first-child { font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
+.bw-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.bw-chip { font-family: var(--font-mono); font-size: 11px; line-height: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); white-space: nowrap; }
+.bw-chip b { color: var(--ink); font-weight: 500; }
+.bracket-window__chart { position: relative; min-height: 0; }
+.bracket-window__chart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bracket-window__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 0 18px; border-top: 1px solid var(--line); font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.bracket-window__foot b { color: var(--ink); font-weight: 500; }
+@media (max-width: 639px) { .bracket-window__bar { padding: 0 12px; } .bracket-window__foot { display: none; } .bracket-window { grid-template-rows: 40px minmax(0, 1fr); } .bw-chip { font-size: 10px; padding: 5px 7px; } }
+
+/* thesis */
+#thesis .thesis-foot { margin-top: 0; display: block; }
+#thesis .thesis-foot .sheet-meta { color: var(--muted); }
+#thesis .mo-la__sub { max-width: 46ch; }
+
+/* pipeline: the flow canvas — a dark builder surface with node cards, ports and a side inspector;
+   the map data (25 nodes, 28 connections, 13 stages) is rendered by the section script */
+.pipe-frame {
+  --fc-bg: #0b0a10;
+  --fc-panel: #121016;
+  --fc-raised: #17141c;
+  --fc-line: rgb(243 237 243 / .11);
+  --fc-line-strong: rgb(243 237 243 / .22);
+  --fc-wire: rgb(243 237 243 / .27);
+  --fc-ink: #f3edf3;
+  --fc-muted: #b3a7b6;
+  --fc-faint: #8b7f90;
+  --fc-accent: #8fe3ee;
+  --fc-rose: #ef8bb4;
+  --fc-dot: rgb(243 237 243 / .08);
+  --fc-shadow: 0 1px 0 rgb(255 255 255 / .04) inset, 0 16px 32px -20px rgb(0 0 0 / .8);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--fc-bg);
+  color: var(--fc-ink);
+  overflow: hidden;
+  min-height: 0;
+}
+.pipe-bar { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 9px 14px; border-bottom: 1px solid var(--fc-line); background: var(--fc-panel); flex-wrap: wrap; }
+.pipe-bar__mark { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--fc-line-strong); border-radius: 9px; background: var(--fc-raised); color: var(--fc-ink); }
+.pipe-bar__mark svg { width: 15px; height: 15px; }
+.pipe-bar__id { display: grid; gap: 3px; min-width: 0; }
+.pipe-bar__title { font-family: var(--font-mono); font-size: 12.5px; color: var(--fc-ink); }
+.pipe-bar__sub { font-family: var(--font-mono); font-size: 9px; letter-spacing: .14em; text-transform: uppercase; color: var(--fc-faint); }
+.pipe-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.pipe-chip { font-family: var(--font-mono); font-size: 10.5px; line-height: 1; padding: 6px 8px; border: 1px solid var(--fc-line); border-radius: 7px; color: var(--fc-faint); background: var(--fc-raised); white-space: nowrap; }
+.pipe-chip--on { color: var(--fc-muted); border-color: var(--fc-line-strong); }
+.pipe-chip--on::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 5px; border-radius: 50%; background: var(--fc-accent); vertical-align: 1px; }
+.pipe-shell { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
+.pipe-stage { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; }
+.pipe-canvas {
+  position: relative; min-height: 0; overflow: clip; cursor: grab; touch-action: none;
+  background-color: var(--fc-bg);
+  background-image: radial-gradient(var(--fc-dot) 1.1px, transparent 1.1px);
+  background-size: 18px 18px; background-position: 9px 9px;
+}
+.pipe-canvas.is-panning { cursor: grabbing; }
+.pipe-world { position: absolute; left: 0; top: 0; width: 1240px; height: 1620px; transform-origin: 0 0; transition: transform .28s cubic-bezier(.2, .7, .2, 1); }
+.pipe-canvas.is-panning .pipe-world { transition: none; }
+.pipe-frame.is-still .pipe-world { transition: none; }
+.pipe-wires { position: absolute; left: 0; top: 0; width: 1240px; height: 1620px; pointer-events: none; overflow: visible; }
+.pipe-wires .pe { fill: none; stroke: var(--fc-wire); stroke-width: 1.4; }
+.pipe-wires .pe--info { stroke-dasharray: 5 4; opacity: .8; }
+.pipe-wires .pe--fail { stroke: color-mix(in oklab, var(--fc-rose) 62%, var(--fc-wire)); stroke-dasharray: 6 4; }
+.pipe-wires .pe--off { stroke-dasharray: 2 5; opacity: .6; }
+.pipe-wires .pe.is-live { stroke: var(--fc-accent); stroke-width: 1.8; stroke-dasharray: 7 5; animation: pipe-flow 1.3s linear infinite; }
+.pipe-wires .pe--fail.is-live { stroke: var(--fc-rose); }
+.pipe-frame[data-motion="paused"] .pe.is-live { animation-play-state: paused; }
+.pipe-wires .pe.is-dim { opacity: .26; }
+.pipe-wires .pe-port { fill: var(--fc-bg); stroke: var(--fc-line-strong); stroke-width: 1; }
+.pipe-wires .pe-port.is-live { stroke: var(--fc-accent); fill: color-mix(in oklab, var(--fc-accent) 30%, var(--fc-bg)); }
+.pipe-wires .pe-lbl { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .01em; fill: var(--fc-faint); paint-order: stroke; stroke: var(--fc-bg); stroke-width: 4px; stroke-linejoin: round; transition: opacity .2s ease; }
+.pipe-wires .pe-lbl.is-live { fill: var(--fc-accent); }
+.pipe-wires .pe-lbl.is-dim { opacity: .45; }
+.pipe-world.is-far .pe-lbl { opacity: 0; }
+@keyframes pipe-flow { to { stroke-dashoffset: -12; } }
+.pipe-nodes { position: absolute; left: 0; top: 0; }
+.pn {
+  position: absolute; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 6px;
+  padding: 10px 12px; text-align: left; border: 1px solid var(--fc-line-strong); border-radius: 11px;
+  background: var(--fc-raised); color: var(--fc-ink); cursor: pointer; box-shadow: var(--fc-shadow);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease, opacity .2s ease;
+  --pn-tone: var(--fc-muted); overflow: hidden;
+}
+.pn:hover { border-color: color-mix(in oklab, var(--fc-ink) 40%, transparent); transform: translateY(-1px); }
+.pn:active { transform: translateY(0); }
+.pn:focus-visible { outline: 2px solid var(--fc-accent); outline-offset: 2px; }
+.pn--qca { --pn-tone: var(--fc-accent); border-color: color-mix(in oklab, var(--fc-accent) 40%, var(--fc-line-strong)); }
+.pn--gate { --pn-tone: var(--fc-rose); border-color: color-mix(in oklab, var(--fc-rose) 42%, var(--fc-line-strong)); }
+.pn--human { --pn-tone: var(--fc-rose); border-color: color-mix(in oklab, var(--fc-rose) 42%, var(--fc-line-strong)); }
+.pn--off { border-style: dashed; border-color: var(--fc-line); background: color-mix(in oklab, var(--fc-raised) 62%, transparent); }
+.pn--off .pn__ttl { color: var(--fc-muted); }
+.pn--off .pn__body, .pn--off .pn__kind, .pn--off .pn__chips i { color: var(--fc-faint); }
+.pn.is-selected { border-color: var(--pn-tone); box-shadow: 0 0 0 1px var(--pn-tone), 0 0 26px -6px color-mix(in oklab, var(--pn-tone) 70%, transparent), var(--fc-shadow); }
+.pipe-world.is-focus .pn:not(.is-lit) { opacity: .52; }
+.pn__head { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.pn__ico { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--fc-line); border-radius: 8px; background: color-mix(in oklab, var(--pn-tone) 12%, transparent); color: var(--pn-tone); }
+.pn__ico svg { width: 15px; height: 15px; }
+.pn__id { display: grid; gap: 3px; min-width: 0; }
+.pn__ttl { font-size: 13px; font-weight: 600; letter-spacing: -.01em; line-height: 1.2; }
+.pn__kind { font-family: var(--font-mono); font-size: 8.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--fc-faint); }
+.pn__body { margin: 0; font-size: 11.5px; line-height: 1.42; color: var(--fc-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pn__chips { display: flex; gap: 5px; overflow: hidden; }
+.pn__chips i { font-style: normal; font-family: var(--font-mono); font-size: 8.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--fc-faint); border: 1px solid var(--fc-line); border-radius: 5px; padding: 3px 5px; white-space: nowrap; background: color-mix(in oklab, var(--fc-ink) 4%, transparent); }
+.pipe-annot { position: absolute; font-family: var(--font-mono); font-size: 9px; letter-spacing: .14em; text-transform: uppercase; color: var(--fc-faint); white-space: nowrap; }
+.pipe-tools { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center; }
+.pipe-tools button { height: 30px; padding: 0 10px; border: 1px solid var(--fc-line-strong); border-radius: 8px; background: color-mix(in oklab, var(--fc-panel) 82%, transparent); color: var(--fc-ink); font: 500 11.5px/1 var(--font-text); cursor: pointer; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.pipe-tools button:hover { border-color: color-mix(in oklab, var(--fc-ink) 40%, transparent); }
+.pipe-tools button:focus-visible { outline: 2px solid var(--fc-accent); outline-offset: 2px; }
+.pipe-tools button[aria-pressed="true"] { color: var(--fc-faint); }
+.pipe-tools .pipe-zoom { width: 30px; padding: 0; font-size: 14px; }
+.pipe-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; padding: 0 14px; border-top: 1px solid var(--fc-line); background: var(--fc-panel); font-family: var(--font-mono); font-size: 10.5px; color: var(--fc-muted); }
+.pipe-status b { color: var(--fc-ink); font-weight: 500; }
+.pipe-status__dot { display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: var(--fc-accent); vertical-align: 1px; }
+.pipe-path { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 14px; border-top: 1px solid var(--fc-line); background: var(--fc-panel); }
+.pipe-path__label { flex: none; font-family: var(--font-mono); font-size: 9px; letter-spacing: .14em; text-transform: uppercase; color: var(--fc-faint); }
+.pipe-path__list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.pipe-path button { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 1px solid var(--fc-line); border-radius: 7px; background: transparent; color: var(--fc-muted); font: 500 11px/1 var(--font-text); cursor: pointer; white-space: nowrap; }
+.pipe-path button .n { font-family: var(--font-mono); font-size: 9.5px; color: var(--fc-faint); }
+.pipe-path button:hover { color: var(--fc-ink); border-color: var(--fc-line-strong); background: color-mix(in oklab, var(--fc-ink) 5%, transparent); }
+.pipe-path button:focus-visible { outline: 2px solid var(--fc-accent); outline-offset: 2px; }
+.pipe-path button[aria-current="step"] { color: var(--fc-ink); border-color: color-mix(in oklab, var(--fc-accent) 55%, var(--fc-line-strong)); background: color-mix(in oklab, var(--fc-accent) 9%, transparent); }
+.pipe-inspect { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; border-left: 1px solid var(--fc-line); background: var(--fc-panel); }
+.pipe-inspect__head { display: grid; gap: 3px; padding: 13px 16px 11px; border-bottom: 1px solid var(--fc-line); }
+.pipe-inspect__head h3 { margin: 0; font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; }
+.pipe-inspect__head p { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--fc-muted); }
+.pipe-inspect__body { display: grid; gap: 12px; align-content: start; padding: 13px 16px 16px; overflow: auto; overscroll-behavior: contain; }
+.pi-kicker { font-family: var(--font-mono); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: var(--fc-accent); }
+.pi-kicker--off { color: var(--fc-faint); }
+.pi-kicker--gate { color: var(--fc-rose); }
+.pi-title { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; }
+.pi-desc { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--fc-muted); }
+.pi-facts { margin: 0; display: grid; gap: 6px; }
+.pi-fact { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 10px; font-size: 11.5px; line-height: 1.45; }
+.pi-fact dt { font-family: var(--font-mono); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--fc-faint); padding-top: 2px; }
+.pi-fact dd { margin: 0; color: var(--fc-ink); }
+.pi-label { margin: 0; font-family: var(--font-mono); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: var(--fc-faint); }
+.pi-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.pi-list li { position: relative; padding-left: 11px; font-size: 11.5px; line-height: 1.5; color: var(--fc-muted); }
+.pi-list li::before { content: ""; position: absolute; left: 0; top: .55em; width: 4px; height: 4px; border-radius: 1px; background: var(--fc-faint); }
+.pi-callout { padding: 8px 10px; border-left: 2px solid var(--fc-rose); border-radius: 0 7px 7px 0; background: color-mix(in oklab, var(--fc-rose) 7%, transparent); font-size: 11.5px; line-height: 1.5; color: var(--fc-muted); }
+.pi-note { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--fc-faint); }
+.pi-src { margin: 0; font-family: var(--font-mono); font-size: 10px; line-height: 1.5; color: var(--fc-faint); }
+.pi-conn { display: grid; gap: 6px; padding-top: 11px; border-top: 1px solid var(--fc-line); }
+.pi-conn__row, .pi-node__row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 1px solid var(--fc-line); border-radius: 7px; background: transparent; color: var(--fc-muted); font: 500 11.5px/1.25 var(--font-text); text-align: left; cursor: pointer; }
+.pi-conn__row:hover, .pi-node__row:hover { color: var(--fc-ink); border-color: var(--fc-line-strong); background: color-mix(in oklab, var(--fc-ink) 4%, transparent); }
+.pi-conn__row:focus-visible, .pi-node__row:focus-visible { outline: 2px solid var(--fc-accent); outline-offset: 2px; }
+.pi-conn__row .arr { flex: none; width: 12px; text-align: center; font-family: var(--font-mono); font-size: 11px; color: var(--fc-faint); }
+.pi-conn__row .lbl, .pi-node__row .k { margin-left: auto; font-family: var(--font-mono); font-size: 8.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--fc-faint); }
+.pi-node__row .dot { flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--pn-tone, var(--fc-faint)); }
+.pi-node__row { --pn-tone: var(--fc-faint); }
+.pi-node__row[data-kind="qca"] { --pn-tone: var(--fc-accent); }
+.pi-node__row[data-kind="gate"] { --pn-tone: var(--fc-rose); }
+.pi-hint { margin: 0; font-size: 11px; line-height: 1.5; color: var(--fc-faint); }
+@media (max-width: 1023px) {
+  .pipe-shell { grid-template-columns: minmax(0, 1fr) 290px; }
+}
+@media (max-width: 639px) {
+  .pipe-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .pipe-stage { grid-template-rows: minmax(220px, 1fr) auto auto; }
+  .pipe-inspect { max-height: 300px; border-left: 0; border-top: 1px solid var(--fc-line); }
+  .pipe-inspect__body { max-height: none; }
+  .pipe-bar { min-height: 48px; }
+  .pipe-chips { margin-left: 0; width: 100%; }
+  .pipe-path__label { display: none; }
+  .pipe-status { flex-wrap: wrap; padding: 6px 14px; row-gap: 2px; }
+}
+/* legend: outside the frame, the existing five-swatch line and the hint */
+.pipe-legend { display: flex; align-items: center; gap: var(--s-5); flex-wrap: wrap; margin-top: var(--s-4); }
+.pipe-legend > span { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.pipe-legend svg { width: 22px; height: 12px; }
+.pipe-legend .lg-q { fill: color-mix(in oklab, var(--accent) 12%, var(--bg)); stroke: var(--accent); }
+.pipe-legend .lg-c, .pipe-legend .lg-a, .pipe-legend .lg-d { fill: var(--bg); stroke: color-mix(in oklab, var(--ink) 70%, transparent); }
+.pipe-legend .lg-a { fill: var(--surface); }
+.pipe-legend .lg-d { stroke-dasharray: 3 2; }
+.pipe-legend .lg-off { stroke: var(--muted); stroke-dasharray: 3 3; fill: none; }
+.pipe-legend .lg-h { fill: var(--bg); stroke: var(--action); }
+.pipe-offline { margin-left: auto; color: var(--muted); }
+@media (max-width: 639px) { .pipe-legend { display: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pipe-world { transition: none; }
+  .pipe-wires .pe.is-live { animation: none; }
+  .pn { transition: none; }
+  .pn:hover { transform: none; }
+}
+
+
+/* what failed: the build log and the before/after */
+.fail-window { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); color: var(--ink); overflow: hidden; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.fail-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 40px; padding: 6px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.fail-bar__title { font-family: var(--font-mono); font-size: 12px; font-weight: 650; letter-spacing: .01em; }
+.fail-bar__meta { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
+.fail-log { list-style: none; margin: 0; padding: 2px 16px 6px; display: flex; flex-direction: column; justify-content: space-between; flex: 1 1 auto; min-height: 0; }
+.fail-entry { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1.22fr); gap: 5px 20px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); }
+.fail-entry:first-child { border-top: 0; }
+.fail-date { margin: 0; padding-top: 2px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: var(--accent); }
+.fail-main { min-width: 0; }
+.fail-title { margin: 0; font-size: 14.5px; font-weight: 720; line-height: 1.24; letter-spacing: -.01em; }
+.fail-sum { margin: 4px 0 0; font-size: 12px; line-height: 1.38; color: var(--muted); }
+.fail-res { margin: 5px 0 0; font-family: var(--font-mono); font-size: 11px; line-height: 1.42; color: var(--ink); }
+.fail-res--win { color: var(--teal); }
+.fail-res--loss { color: var(--coral); }
+.fail-points { margin: 3px 0 0; padding: 0; list-style: none; columns: 2; column-gap: 18px; font-size: 11.4px; line-height: 1.42; color: var(--muted); }
+.fail-points li { position: relative; margin: 0 0 4px; padding-left: 10px; break-inside: avoid; }
+.fail-points li::before { content: ""; position: absolute; left: 0; top: .62em; width: 3px; height: 3px; border-radius: 50%; background: var(--muted); }
+.fail-compare { margin-top: var(--s-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); overflow: hidden; flex: none; }
+.ba-table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.4; }
+.ba-table thead th { padding: 8px 12px 7px; text-align: left; border-bottom: 1px solid var(--line); font-family: var(--font-mono); font-size: 9.8px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.ba-table thead th:first-child { width: 118px; }
+.ba-table tbody th, .ba-table tbody td { padding: 9px 12px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
+.ba-table tbody tr:first-child th, .ba-table tbody tr:first-child td { border-top: 0; }
+.ba-table tbody th { font-weight: 640; font-size: 11px; color: var(--ink); }
+.ba-table tbody td { color: var(--muted); }
+.ba-table tbody td:last-child { color: var(--ink); background: color-mix(in oklab, var(--accent) 5%, transparent); }
+.fail-lesson { margin-top: var(--s-6); flex: none; }
+.fail-lesson p { margin: 0; max-width: 78ch; font-size: 16px; line-height: 1.5; }
+.fail-lesson span { display: block; margin-bottom: 3px; font-family: var(--font-mono); font-size: 9.8px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.fail-gloss { margin: 10px 0 0; font-family: var(--font-mono); font-size: 10px; letter-spacing: .02em; color: var(--muted); }
+@media (min-width: 1024px) and (max-width: 1279px) {
+  #fails .section-head p { font-size: 15px; }
+  .fail-entry { grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1.15fr); gap: 4px 12px; padding: 5px 0; }
+  .fail-title { font-size: 13px; }
+  .fail-sum { font-size: 11px; }
+  .fail-res { font-size: 10.2px; }
+  .fail-points { column-gap: 10px; font-size: 9.3px; line-height: 1.34; }
+  .fail-points li { margin-bottom: 2px; }
+  .ba-table { font-size: 11px; }
+  .ba-table tbody th { width: 104px; }
+  .ba-table tbody th, .ba-table tbody td { padding: 7px 10px; }
+  .fail-lesson { margin-top: 10px; }
+  .fail-lesson p { font-size: 12.5px; }
+  .fail-gloss { margin-top: 6px; }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  .fail-entry { grid-template-columns: 78px minmax(0, 1fr) minmax(0, 1.1fr); gap: 4px 14px; }
+  .fail-points { column-gap: 12px; font-size: 10.4px; }
+  .ba-table tbody th { width: 104px; }
+}
+@media (max-width: 767px) {
+  #fails { padding-top: 40px; }
+  #fails > .wrap { justify-content: center; }
+  .fail-window { flex: none; }
+  .fail-entry { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 10px 0; }
+  .fail-date { padding-top: 0; }
+  .fail-points { display: none; }
+  .fail-title { font-size: 12.5px; }
+  .fail-sum { font-size: 10.8px; }
+  .fail-res { font-size: 10px; }
+  .ba-table { font-size: 10.5px; }
+  .ba-table thead th:first-child { width: 84px; }
+  .ba-table tbody th, .ba-table tbody td { padding: 9px 9px; }
+  .ba-col--v2 { display: none; }
+  .fail-lesson { margin-top: 22px; }
+  .fail-lesson p { font-size: 13.5px; }
+  .fail-gloss { margin-top: 14px; }
+}
+
+/* the news funnel: the leaderboard and Laya */
+.why-grid { flex: 0 1 auto; min-height: 0; align-items: stretch; }
+.why-copy { display: flex; flex-direction: column; gap: 13px; justify-content: flex-start; }
+.why-kicker { margin: 0; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.why-copy p { margin: 0; font-size: 16px; line-height: 1.52; color: var(--muted); max-width: 52ch; }
+.why-copy p strong { color: var(--ink); font-weight: 650; }
+.why-stat { margin: 2px 0 0; font-family: var(--font-mono); font-size: 10px; letter-spacing: .04em; color: var(--muted); }
+.why-visual { display: flex; flex-direction: column; justify-content: flex-start; min-height: 0; }
+.lb-window, .ly-window { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); color: var(--ink); overflow: hidden; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.lb-bar, .ly-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 38px; padding: 6px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.lb-bar__title, .ly-bar__title { font-family: var(--font-mono); font-size: 11.5px; font-weight: 650; letter-spacing: .01em; }
+.lb-chips, .ly-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.lb-chips span, .ly-chips span { font-family: var(--font-mono); font-size: 9px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.lb-body { display: flex; flex-direction: column; justify-content: space-between; flex: 1 1 auto; min-height: 0; padding: 2px 0 6px; }
+.lb-head, .lb-row { display: grid; grid-template-columns: 24px 62px minmax(0, 1fr) minmax(60px, 2fr) 44px 92px; align-items: center; gap: 10px; padding: 6px 14px; }
+.lb-head { font-family: var(--font-mono); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 5px; }
+.lb-row { border-top: 1px solid var(--line); font-size: 11px; }
+.lb-row:first-of-type { border-top: 0; }
+.lb-rank { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
+.lb-name { font-weight: 650; font-size: 11.5px; letter-spacing: .01em; }
+.lb-basket { font-family: var(--font-mono); font-size: 9.5px; color: var(--muted); }
+.lb-score { position: relative; height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 8%, transparent); }
+.lb-score i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--teal); }
+.lb-streak { font-family: var(--font-mono); font-size: 9.5px; color: var(--muted); }
+.lb-state { font-family: var(--font-mono); font-size: 8.6px; letter-spacing: .06em; text-transform: uppercase; text-align: right; }
+.lb-state--top { color: var(--teal); }
+.lb-state--blocked { color: var(--coral); }
+.lb-state--next { color: var(--muted); }
+.lb-row--next { opacity: .62; }
+.ly-body { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 12px; flex: 1 1 auto; min-height: 0; padding: 12px 14px 13px; }
+.ly-doc { border: 1px solid var(--line); border-radius: 9px; padding: 12px 13px; display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; line-height: 1.45; color: var(--muted); min-height: 0; }
+.ly-doc__title { margin: 0 0 3px; font-size: 11px; font-weight: 650; color: var(--ink); }
+.ly-doc p { margin: 0; }
+.ly-doc mark { background: color-mix(in oklab, var(--accent) 17%, transparent); color: var(--ink); padding: 0 2px; border-radius: 3px; }
+.ly-doc .ly-kept { border-left: 2px solid color-mix(in oklab, var(--accent) 32%, transparent); padding-left: 7px; color: color-mix(in oklab, var(--ink) 62%, transparent); }
+.ly-doc p.ly-rest { margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--line); font-family: var(--font-mono); font-size: 9px; letter-spacing: .05em; color: var(--muted); }
+.ly-read { border: 1px solid var(--line); border-radius: 9px; padding: 12px 13px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.ly-read__label { margin: 0; font-family: var(--font-mono); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ly-flow { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.ly-step { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .04em; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; }
+.ly-step--hot { color: var(--ink); border-color: color-mix(in oklab, var(--accent) 45%, var(--line)); background: color-mix(in oklab, var(--accent) 8%, transparent); }
+.ly-arr { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+.ly-keys { display: flex; gap: 6px; flex-wrap: wrap; }
+.ly-key { font-family: var(--font-mono); font-size: 9px; letter-spacing: .05em; border-radius: 6px; padding: 3px 6px; border: 1px solid var(--line); color: var(--muted); }
+.ly-key--hit { color: var(--ink); border-color: color-mix(in oklab, var(--accent) 40%, var(--line)); }
+.ly-note { margin: 6px 0 0; font-family: var(--font-mono); font-size: 9px; letter-spacing: .04em; color: var(--muted); }
+.ly-note--mid { margin-top: auto; }
+@media (min-width: 1024px) and (max-width: 1439px) {
+  .why-copy p { font-size: 15px; }
+  .why-copy { gap: 10px; }
+}
+@media (max-width: 1439px) {
+  .why-extra { display: none; }
+}
+@media (max-width: 1279px) {
+  .ly-fill { display: none; }
+  #news .section-head p { display: none; }
+}
+@media (max-width: 1023px) {
+  .why-grid { flex: 0 0 auto; }
+  .why-copy { justify-content: start; }
+  .lb-window, .ly-window { flex: 0 0 auto; }
+}
+@media (max-width: 767px) {
+  #news > .wrap { justify-content: center; }
+  .why-copy { gap: 10px; }
+  .lb-head, .lb-row { grid-template-columns: 20px 54px minmax(0, 1fr) 58px 82px; padding: 5px 11px; gap: 8px; }
+  .lb-streak { display: none; }
+  .lb-head span:nth-child(5) { display: none; }
+  .lb-chips { display: none; }
+  .lb-row:nth-last-child(-n+2) { display: none; }
+  .ly-doc { font-size: 10px; }
+  .ly-body { grid-template-columns: 1fr; gap: 10px; }
+  .ly-read { border: 0; padding: 0; gap: 8px; }
+  .ly-read__label { display: none; }
+  .ly-keys { display: none; }
+  .ly-kept, .ly-note { display: none; }
+  .ly-flow { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .ly-flow .ly-arr { transform: rotate(-90deg); }
+  .ly-fill, .ly-rest { display: none; }
+  .why-stat, .why-extra, .why-more { display: none; }
+}
+
+/* risk: the sizing sheet and the cap columns */
+.sizing-frame { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); padding: 20px 22px; display: grid; gap: 16px; }
+.sizing-row { display: grid; gap: 8px; }
+.sizing-row + .sizing-row { border-top: 1px solid var(--line); padding-top: 14px; }
+.sizing-key { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.chain { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 12px; }
+.fchip { border: 1px solid var(--line-strong); border-radius: 5px; padding: 5px 7px; background: var(--bg); white-space: nowrap; }
+.fchip b { font-weight: 500; }
+.fx-op { color: var(--muted); }
+.fout { border: 1px solid var(--accent); color: var(--accent); border-radius: 5px; padding: 5px 8px; white-space: nowrap; }
+.sizing-note { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.risk-facts { display: grid; gap: 0; margin: 0; }
+.risk-facts > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-4); padding: 13px 0; border-bottom: 1px solid var(--line); }
+.risk-facts > div:first-child { border-top: 1px solid var(--line); }
+.risk-facts dt { color: var(--muted); font-size: 14px; }
+.risk-facts dd { margin: 0; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ladder { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 12px; }
+.ladder-step { border: 1px solid var(--line-strong); border-radius: 5px; padding: 6px 8px; white-space: nowrap; }
+.ladder-step em { font-style: normal; color: var(--muted); }
+.ladder-arr { color: var(--muted); }
+.cap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-6) var(--s-5); }
+.cap-col .t-label { display: block; margin-bottom: 10px; }
+.cap-col .rows { margin: 0; padding: 0; list-style: none; }
+.cap-col .rows li { padding-block: 9px; font-size: 14px; }
+.cap-col .rows__value { font-family: var(--font-mono); font-size: 12px; }
+.cap-note { border-top: 0; padding-top: 0; display: grid; gap: 6px; }
+.cap-note p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink); }
+.cap-note .sheet-meta { color: var(--muted); }
+@media (max-width: 639px) { .cap-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* trades */
+.ledger { border-top: 1px solid var(--line-strong); }
+.ledger li { padding-block: 18px; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+.ledger .rows__name { font-size: 16px; }
+.ledger .rows__value { font-family: var(--font-mono); font-size: 16px; font-weight: 500; }
+.ledger p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--muted); max-width: 60ch; }
+.ledger .net { border-bottom: 0; border-top: 1px solid var(--line-strong); margin-top: -1px; }
+.ledger .net .rows__name { font-weight: 500; }
+.paper-stamp { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line-strong); border-radius: 4px; padding: 5px 9px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.paper-stamp b { color: var(--ink); font-weight: 500; }
+.funnel { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); padding: 18px 18px 14px; display: grid; gap: 14px; }
+.funnel h3 { margin: 0; font-size: 13px; font-weight: 500; font-family: var(--font-mono); color: var(--ink); }
+.funnel-row { display: grid; gap: 5px; }
+.funnel-row .fr-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-3); font-size: 13px; }
+.funnel-row .fr-top b { font-family: var(--font-mono); font-weight: 500; }
+.fr-bar { height: 6px; background: color-mix(in oklab, var(--ink) 8%, transparent); border-radius: 999px; overflow: hidden; }
+.fr-bar span { display: block; height: 100%; background: color-mix(in oklab, var(--ink) 55%, transparent); border-radius: inherit; }
+.funnel-row.is-last .fr-bar span { background: var(--accent); }
+.funnel .fr-note { margin: 0; padding-top: 10px; border-top: 1px solid var(--line); font-family: var(--font-mono); font-size: 11px; line-height: 1.6; color: var(--muted); }
+@media (max-width: 1023px) { .trades-grid { grid-template-columns: minmax(0, 1fr) !important; } }
+
+/* results chart */
+.chart-frame { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); overflow: hidden; }
+.chart-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.chart-bar .sheet-meta { color: var(--muted); }
+.chart-body { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 0; padding: 18px 16px 8px; }
+.chart-y { display: grid; grid-template-rows: repeat(3, 1fr); align-items: start; font-family: var(--font-mono); font-size: 11px; color: var(--muted); padding-bottom: 26px; }
+.chart-y span { transform: translateY(-50%); }
+.chart-y span:first-child { transform: none; }
+.chart-plot { position: relative; height: 400px; }
+.chart-plot .grid-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.chart-plot .grid-svg path { fill: none; stroke: color-mix(in oklab, var(--ink) 12%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart-plot .grid-svg path.zero { stroke: color-mix(in oklab, var(--ink) 30%, transparent); stroke-dasharray: 4 4; }
+.chart-plot .grid-svg path.area { fill: color-mix(in oklab, var(--accent) 9%, transparent); stroke: none; }
+.chart-plot .grid-svg path.line { stroke: var(--accent); stroke-width: 2; }
+.chart-dot { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); transform: translate(-50%, -50%); }
+.chart-note { position: absolute; font-family: var(--font-mono); font-size: 11px; line-height: 1.4; color: var(--muted); }
+.chart-date { position: absolute; font-family: var(--font-mono); font-size: 10.5px; line-height: 1.4; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 1px 4px; }
+.chart-call { position: absolute; font-family: var(--font-mono); font-size: 12px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 4px 7px; white-space: nowrap; transform: translate(-50%, -140%); }
+.chart-x { display: grid; grid-template-columns: 58px minmax(0, 1fr); padding: 0 16px 12px; }
+.chart-x > div { position: relative; height: 20px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.chart-x span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.chart-foot { padding: 10px 16px 14px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; }
+.verdict { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-5); margin: 0; padding: 0; }
+.verdict > div { border-top: 1px solid var(--line-strong); padding-top: 12px; }
+.verdict dt { font-size: 13px; color: var(--muted); }
+.verdict dd { margin: 6px 0 0; font-family: var(--font-display); font-size: var(--t-stat); line-height: 1; font-variant-numeric: tabular-nums; }
+.flags { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); margin-top: var(--s-7); }
+.flag { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); border: 1px solid var(--line-strong); border-radius: 6px; padding: 12px 14px; background: var(--card); }
+.flag span { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.flag b { font-family: var(--font-mono); font-size: 13px; font-weight: 500; color: var(--ink); }
+.caveats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-5); margin-top: var(--s-7); }
+.caveats p { margin: 0; border-top: 1px solid var(--line); padding-top: 12px; font-size: 14px; line-height: 1.55; }
+.caveats b { display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 400; color: var(--muted); margin-bottom: 5px; }
+@media (min-width: 640px) and (max-width: 1023px) { .chart-plot { height: 260px; } }
+@media (max-width: 1023px) { .flags { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 767px) { .verdict { grid-template-columns: repeat(2, minmax(0, 1fr)); } .caveats { grid-template-columns: minmax(0, 1fr); } .chart-plot { height: 200px; } .chart-body { grid-template-columns: 40px minmax(0, 1fr); } }
+@media (max-width: 639px) { .chart-plot { height: 180px; } #risk .section-head, #results .section-head { margin-bottom: var(--s-5); } }
+
+/* about */
+.runtime-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); overflow: hidden; }
+.runtime-card__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.runtime-card__bar span { font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
+.runtime-rows { margin: 0; padding: 4px 16px 12px; }
+.runtime-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-4); padding: 9px 0; border-bottom: 1px solid var(--line); }
+.runtime-rows > div:last-child { border-bottom: 0; }
+.runtime-rows dt { color: var(--muted); font-size: 13px; }
+.runtime-rows dd { margin: 0; font-family: var(--font-mono); font-size: 12px; text-align: right; }
+.about-sign { font-family: var(--font-display); font-size: 28px; line-height: 1.2; margin-top: var(--s-6); }
+
+/* footer */
+.closing { position: relative; }
+.close--word .close__word { font-size: clamp(64px, 11.5vw, 164px); }
+.footer--statement .footer__legal { align-items: baseline; }
+.footer--statement .sheet-meta { color: var(--muted); }
+.footer--statement .footer__col a { color: var(--ink); }
+@media (min-width: 640px) and (max-width: 1023px) { .footer .footer__col { grid-column: auto / span 4; } }
+@media (max-width: 639px) { .closing__links .footer__col { grid-column: auto / span 4; } .closing__links .footer__lede { display: none; } }
+
+/* the section head: the title on the page's split line, the sheet number on the next column */
+.section-head--row { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter, 24px); align-items: start; }
+.section-head--row > div { grid-column: 1 / span 6; max-width: none; }
+.section-head--row > .sheet-meta { grid-column: 7 / -1; justify-self: stretch; text-align: right; padding-bottom: 0; align-self: start; }
+@media (max-width: 1023px) {
+  .section-head--row { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-3); }
+  .section-head--row > div, .section-head--row > .sheet-meta { grid-column: auto; text-align: left; }
+}
+
+/* close word: show the caps; a tight foot is kept by the negative margin, not by clipping */
+.close--word .close__word { font-size: clamp(56px, 14.5vw, 216px); line-height: 1.18; overflow: visible; margin-bottom: -.16em; }
+@media (max-width: 639px) { .close--word .close__word { font-size: clamp(44px, 13vw, 60px); } }
+
+/* thesis: the statement and the pooled four-bar sketch on the sheet's right */
+.thesis-body { margin-top: var(--s-7); align-items: start; }
+.thesis-copy { display: flex; flex-direction: column; gap: var(--s-6); }
+.thesis-copy .mo-la__sub { margin: 0; max-width: 46ch; }
+.thesis-foot { margin-top: 0; display: block; }
+.thesis-sketch { position: relative; border-top: 1px solid var(--line-strong); padding-top: 10px; }
+.thesis-sketch svg { display: block; width: 100%; height: auto; color: var(--ink); }
+.thesis-sketch .sheet-meta { position: absolute; top: 12px; right: 0; }
+@media (max-width: 767px) {
+  .thesis-body { grid-template-columns: minmax(0, 1fr); }
+  .thesis-sketch { display: block; margin-top: var(--s-5); }
+  .thesis-sketch svg { margin-top: var(--s-3); }
+  .thesis-sketch svg text { font-size: 15px; }
+  .thesis-sketch .sk-aux, .thesis-sketch .sheet-meta { display: none; }
+}
+
+/* risk: the sizing sheet (windowed, drawn) and the cap columns */
+.risk-window { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); color: var(--ink); overflow: hidden; flex: none; margin-top: 0; }
+.risk-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 40px; padding: 6px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.risk-bar__title { font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
+.risk-chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.risk-chips b { color: var(--ink); font-weight: 500; }
+.risk-chips span + span::before { content: "·"; padding-right: 6px; color: var(--muted); }
+.risk-body { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: var(--s-6) var(--s-7); padding: 18px 20px 14px; align-items: start; }
+.risk-formula { display: grid; gap: 10px; min-width: 0; }
+.rf-row { display: grid; gap: 5px; }
+.rf-row + .rf-row { border-top: 1px solid var(--line); padding-top: 10px; }
+.rf-key { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); letter-spacing: .02em; }
+.chain { font-family: var(--font-mono); font-size: 12px; line-height: 1.8; color: var(--ink); }
+.chain .fx-op { color: var(--muted); padding: 0 2px; }
+.chain b { font-weight: 500; }
+.chain .fout { color: var(--accent); font-weight: 600; }
+.risk-chart { min-width: 0; }
+.risk-chart svg { display: block; width: 100%; height: auto; color: var(--ink); }
+.risk-mini { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+.risk-mini > div { padding: 10px 14px; display: grid; gap: 3px; min-width: 0; }
+.risk-mini > div + div { border-left: 1px solid var(--line); }
+.risk-mini .k { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+.risk-mini .v { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+.risk-mini--col { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 2px; }
+.risk-mini--col > div { padding: 7px 0; border-left: 0; }
+.risk-mini--col > div:nth-child(even) { border-left: 1px solid var(--line); padding-left: 12px; }
+.risk-mini--col > div:nth-child(odd):not(:first-child) { padding-right: 12px; }
+.risk-mini--col > div:nth-child(n+3) { border-top: 1px solid var(--line); }
+.risk-mini--col > div:nth-child(5) { grid-column: 1 / -1; padding-left: 0; }
+@media (max-width: 1023px) {
+  .risk-body { gap: var(--s-5); }
+  .risk-mini { display: none; }
+  .risk-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .risk-mini > div:nth-child(3) { border-left: 0; border-top: 1px solid var(--line); }
+  .risk-mini > div:nth-child(4) { border-top: 1px solid var(--line); }
+  .risk-mini > div:nth-child(5) { border-top: 1px solid var(--line); grid-column: 1 / -1; }
+}
+@media (max-width: 639px) {
+  .risk-mini { display: none; }
+  .risk-body { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; gap: 10px; }
+  .rf-row:nth-child(3) { display: none; }
+  .chain { font-size: 10.5px; line-height: 1.7; }
+  .rf-key { font-size: 9.5px; }
+  .risk-bar { padding: 6px 12px; }
+  .risk-chips { font-size: 10px; }
+  .risk-chips span:nth-child(n+3) { display: none; }
+}
+@media (max-width: 639px) { .cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5) var(--s-4); } .cap-col .rows li { padding-block: 6px; font-size: 13px; } .cap-col .rows__value { font-size: 11px; } .cap-note { grid-column: 1 / -1; } .cap-col:nth-child(4) { display: none; } }
+
+/* trades: the ledger as the book's own window */
+.ledger-window { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); color: var(--ink); overflow: hidden; margin-top: var(--s-5); }
+.ledger-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 40px; padding: 6px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.ledger-bar__title { font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
+.ledger-body { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.ledger-main { padding: 4px 18px 16px; border-right: 1px solid var(--line); min-width: 0; }
+.ledger-side { padding: 16px 18px; min-width: 0; display: flex; align-items: flex-start; }
+.ledger-window .ledger { border-top: 0; }
+.ledger-window .ledger li:first-child { border-top: 1px solid var(--line); }
+.ledger-window .funnel { border: 0; border-radius: 0; background: none; padding: 0; width: 100%; }
+.ledger-note { border-top: 1px solid var(--line); padding: 10px 16px 12px; display: flex; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-5); flex-wrap: wrap; }
+.ledger-note p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); max-width: 64ch; }
+.ledger-note .link { font-size: 12px; }
+.risk-link { margin: var(--s-6) 0 0; }
+.risk-link .link, .results-more .link { font-size: 14px; }
+.results-more { margin: var(--s-7) 0 0; }
+.verdict-line { margin: 0 0 var(--s-5); font-family: var(--font-display); font-size: clamp(26px, 2.6vw, 36px); line-height: 1.1; max-width: 22ch; }
+.results-source { margin: var(--s-5) 0 0; }
+@media (max-width: 1023px) { .verdict-line, .results-source { display: none; } }
+@media (max-width: 639px) {
+  .ledger-body { grid-template-columns: minmax(0, 1fr); }
+  .ledger-main { border-right: 0; border-bottom: 1px solid var(--line); }
+  .ledger-side { padding-top: 14px; }
+  #trades { display: flex; flex-direction: column; }
+  #trades .wrap { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  #trades .ledger-window { flex: 1 1 auto; display: flex; flex-direction: column; }
+  #trades .ledger-body { flex: 1 1 auto; display: flex; flex-direction: column; }
+  #trades .ledger-main { flex: 1 1 auto; display: flex; flex-direction: column; }
+  #trades .ledger { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; }
+  #trades .ledger li { padding-block: 26px; }
+  #trades .ledger-main { padding-top: 8px; padding-bottom: 20px; }
+  #trades .ledger-note { padding-block: 14px 16px; }
+  #trades .funnel { gap: 18px; }
+  #trades .fr-bar { height: 8px; }
+}
+
+/* results: the report window and the attribution ledger */
+.report-window { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); overflow: hidden; margin-top: var(--s-5); }
+.report-window .chart-bar { border-bottom: 1px solid var(--line); }
+.attr-window { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); overflow: hidden; margin-top: var(--s-6); }
+.attr-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 9px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.attr-rows { display: grid; }
+.attr-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 11px 16px; border-top: 1px solid var(--line); }
+.attr-row:first-child { border-top: 0; }
+.attr-row .k { font-family: var(--font-mono); font-size: 11px; color: var(--muted); align-self: center; }
+.attr-row .v { font-family: var(--font-mono); font-size: 15px; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+.attr-track { grid-column: 1 / -1; height: 6px; background: color-mix(in oklab, var(--ink) 8%, transparent); border-radius: 999px; overflow: hidden; }
+.attr-track span { display: block; height: 100%; background: color-mix(in oklab, var(--ink) 38%, transparent); border-radius: inherit; }
+.attr-row--neg .attr-track span { background: color-mix(in oklab, var(--ink) 22%, transparent); }
+.attr-row--net .attr-track span { background: var(--accent); }
+.attr-row--net .v { color: var(--accent); }
+@media (max-width: 639px) { .attr-row { padding: 9px 14px; } .attr-row .v { font-size: 14px; } }
+.results-body { align-items: start; }
+.results-copy .flags { margin-top: var(--s-6); }
+.results-copy .caveats { grid-template-columns: minmax(0, 1fr); margin-top: var(--s-6); }
+.results-verdict .attr-window { margin-top: 0; }
+@media (max-width: 1279px) { .results-body .verdict { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1023px) {
+  .results-body { display: flex; flex-direction: column; gap: var(--s-6); }
+  .results-body > * { width: 100%; }
+}
+@media (max-width: 639px) {
+  .results-body { gap: var(--s-5); }
+  .results-copy .flags { margin-top: var(--s-5); }
+  .results-copy .caveats { margin-top: var(--s-5); }
+  .results-copy .caveats p { font-size: 13px; line-height: 1.45; }
+  .results-body .verdict dd { font-size: 28px; }
+  .results-body .flag { padding: 8px 12px; }
+}
+
+/* about: the checked-in config as a file window */
+.about-side { display: flex; flex-direction: column; gap: var(--s-4); }
+.about-index { align-self: flex-start; }
+@media (min-width: 1024px) { #about > .wrap > .grid { margin-block: auto; } }
+.config-window { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); overflow: hidden; margin-top: 0; }
+.config-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 38px; padding: 5px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.config-bar__title { font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
+.config-code { margin: 0; padding: 12px 16px 14px; font-family: var(--font-mono); font-size: 12px; line-height: 1.75; color: var(--ink); overflow-x: auto; }
+.config-code .c { color: var(--muted); }
+.config-code .n { color: var(--accent); }
+.config-foot { border-top: 1px solid var(--line); padding: 8px 16px; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); display: flex; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; }
+@media (max-width: 639px) {
+  .config-code { font-size: 10.5px; line-height: 1.65; }
+  .config-foot { font-size: 9.5px; }
+  .config-code .ph, .about-list, .about-note, .config-foot, .about-index { display: none; }
+  .about-sign { font-size: 24px; margin-top: var(--s-4); }
+}
+@media (min-width: 640px) and (max-width: 820px) {
+  .about-note { display: none; }
+  .config-code { font-size: 11px; line-height: 1.6; }
+}
+
+/* fit: the two-screen risk and results groups on a tablet and a phone (after the rules above, so these win) */
+@media (max-width: 1023px) {
+  .results-more { margin-top: var(--s-5); }
+  .attr-row { padding-block: 8px; }
+  .results-body .verdict dd { font-size: 32px; }
+  .results-copy .flags, .results-copy .caveats { margin-top: var(--s-5); }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  .cap-col .rows li { column-gap: 8px; }
+  .cap-col .rows__name { font-size: 13px; }
+  .cap-col .rows__value { font-size: 11px; }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  .risk-mini--col { display: grid; }
+  .risk-mini > div { padding: 4px 0; gap: 2px; }
+  .risk-mini .k { font-size: 9.5px; }
+  .risk-mini .v { font-size: 10.5px; }
+}
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .chart-plot { height: 260px; }
+  .risk-mini { display: none; }
+  #risk .section-head { margin-bottom: var(--s-4); }
+  .cap-col .rows li { padding-block: 4px; }
+  .cap-col .rows__name { font-size: 13px; }
+  .cap-col .rows__value { font-size: 11px; }
+  .cap-note p { font-size: 13px; }
+  .results-body .verdict dd { font-size: 26px; }
+  .verdict-line { font-size: 24px; margin-bottom: var(--s-4); }
+  .results-copy .flags { margin-top: var(--s-4); }
+  .results-copy .caveats, .results-more { margin-top: var(--s-5); }
+  .results-copy .caveats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .results-copy .caveats p { font-size: 13px; line-height: 1.45; }
+  .results-more { margin-top: var(--s-4); }
+  .results-source { display: none; }
+}
+@media (max-width: 639px) {
+  .cap-col .rows li { grid-template-columns: minmax(0, 1fr) minmax(0, 48%); }
+  .cap-col .rows__value { white-space: normal; }
+  #risk .cap-note { display: none; }
+  #risk .cap-col .rows li { padding-block: 3px; }
+  #results .verdict { gap: var(--s-3); }
+  #results .verdict > div { padding-top: 8px; }
+  #results .verdict dt { font-size: 11px; }
+  #results .verdict dd { font-size: 22px; margin-top: 4px; }
+  #results .flags { margin-top: var(--s-4); }
+  #results .flag { padding: 7px 10px; }
+  #results .caveats { margin-top: var(--s-4); gap: var(--s-2); }
+  #results .caveats p { padding-top: 7px; font-size: 12px; line-height: 1.4; }
+  #results .caveats b { display: inline; margin: 0 5px 0 0; font-size: 10px; }
+  #results .results-body { gap: var(--s-4); }
+  #results .results-more { margin-top: var(--s-4); }
+  #results .attr-row { padding: 7px 12px; }
+  #results .attr-track { height: 5px; }
+  #risk .cap-grid { gap: var(--s-3) var(--s-4); }
+  #risk .cap-col .t-label { margin-bottom: 6px; }
+  #risk .cap-col .rows li { font-size: 12px; }
+  #risk .cap-col .rows__value { font-size: 10.5px; }
+  #risk .cap-note p { font-size: 12px; line-height: 1.45; }
+  #risk .risk-link { margin-top: var(--s-4); }
+}
+
+/* ================================================================
+   Night ground (probability-network brief): the supplied render and
+   its veil, the drifting constellation, the smoked glass stage.
+   Earlier rules stay as layout.
+   ================================================================ */
+
+/* the scene behind every screen: the render drifts under its veil (body::before, main::before);
+   the constellation is drawn above the glass (the canvas lives in the closing footer); the frost
+   is body::after */
+body::before { content: ""; position: fixed; inset: -9%; z-index: -3; pointer-events: none;
+  background: url("assets/bg/probability-net.jpg") center 38% / cover no-repeat;
+  filter: blur(1.6px) var(--gd-photo-dim);
+  animation: ground-drift 160s ease-in-out infinite alternate; will-change: transform; }
+main::before { content: ""; position: fixed; inset: 0; z-index: -3; pointer-events: none; background: var(--gd-veil); }
+@keyframes ground-drift {
+  from { transform: scale(1.03) translate3d(-1.1%, -1.3%, 0); }
+  to   { transform: scale(1.1) translate3d(1.3%, 1.5%, 0); }
+}
+.hero-net { position: absolute; inset: calc(var(--nav) + 14px) 0 0; width: 100%; height: calc(100% - var(--nav) - 14px); z-index: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  body::before { animation: none; transform: scale(1.04); }
+  .nav__motion { display: none; }
+}
+body::after { content: ""; position: fixed; pointer-events: none; inset: clamp(10px, 1.1vw, 18px); z-index: -2; border-radius: clamp(22px, 2.4vw, 34px);
+  background: var(--gd-stage); border: 1px solid var(--gd-rim);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15); backdrop-filter: blur(22px) saturate(1.15);
+  box-shadow: inset 0 1px 0 var(--gd-edge-light), inset 0 -2px 6px var(--gd-gloss), 0 40px 90px -40px rgb(28 12 26 / .55), 0 0 0 clamp(16px, 1.3vw, 26px) var(--gd-mat); }
+body { background: var(--p-bg); }
+/* the moment's scattered letters stay inside their own screen; nothing bleeds into a neighbour */
+main > section { overflow: clip; }
+
+/* one typographic voice: Manrope everywhere, tabular figures in the windows */
+.wrap, .nav__menu, .footer { font-feature-settings: "tnum" 1, "ss01" 1; }
+h1, h2, h3, .close__word { letter-spacing: var(--display-tracking); }
+h1 { letter-spacing: var(--display-tracking-xl); }
+
+/* micro-labels: small caps letterspaced, as on the dashboard's cards */
+.sheet-meta { text-transform: uppercase; letter-spacing: .13em; font-size: 10.5px; font-weight: 650; color: var(--muted); }
+.t-label { text-transform: uppercase; letter-spacing: .1em; font-weight: 700; font-size: 11px; color: var(--muted); }
+.rf-key { text-transform: uppercase; letter-spacing: .09em; font-weight: 650; }
+.risk-mini .k { text-transform: uppercase; letter-spacing: .07em; font-weight: 650; }
+.attr-row .k { text-transform: uppercase; letter-spacing: .06em; font-weight: 650; }
+.flag span { font-size: 11px; letter-spacing: .02em; }
+.pipe-bar__title, .risk-bar__title, .ledger-bar__title, .config-bar__title, .bracket-window__bar > span:first-child { font-weight: 650; letter-spacing: .01em; }
+
+/* the glass panels: every window on the page, one flat warm glass (no gradient ground inside a section) */
+:is(.bracket-window, .pipe-frame, .risk-window, .ledger-window, .chart-frame, .attr-window, .config-window, .funnel, .flag, .thesis-sketch) {
+  background: var(--gd-card-strong);
+  border: 1px solid var(--gd-rim); border-radius: var(--r-lg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25); backdrop-filter: blur(18px) saturate(1.25);
+  box-shadow: var(--gd-shadow);
+}
+:is(.bracket-window, .pipe-frame, .risk-window, .ledger-window, .chart-frame, .attr-window, .config-window) { color: var(--ink); }
+.ledger-window .funnel { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.thesis-sketch { padding: 20px 22px 14px; }
+.thesis-sketch .sheet-meta { top: 20px; right: 22px; }
+.bw-price { stroke: var(--teal); }
+.bw-dots { fill: var(--teal); }
+.bw-chip, .pipe-chip, .paper-stamp { background: var(--gd-card); border: 1px solid var(--gd-rim); box-shadow: inset 0 1px 0 var(--gd-edge-light); }
+.chip-pop { color: var(--ink); }
+
+/* pills: the label chips inside the windows */
+.fchip, .ladder-step { background: var(--gd-card); border: 1px solid var(--gd-rim); border-radius: 999px; box-shadow: inset 0 1px 0 var(--gd-edge-light); }
+.fout { border: 1px solid color-mix(in oklab, var(--p-accent) 45%, transparent); border-radius: 999px;
+  background: color-mix(in oklab, var(--p-accent) 10%, transparent); }
+.pipe-kind { border-radius: 999px; }
+
+/* buttons: ink pill primary, glass pill secondary */
+.btn { font-weight: 650; letter-spacing: .005em; }
+html[data-buttons="pill"] .btn--primary { box-shadow: inset 0 1px 0 rgb(255 255 255 / .16), 0 10px 22px -10px rgb(24 8 16 / .5); }
+html[data-buttons="pill"] .btn--secondary { background: var(--gd-card); border-color: var(--gd-rim); box-shadow: var(--gd-card-shadow); }
+html[data-buttons="pill"] .btn--secondary:hover { background: var(--gd-card-strong); border-color: var(--gd-rim); }
+
+/* the nav: a floating glass pill over the photograph (the pill is the bar's backdrop,
+   so the logo keeps the page's left line and the button its right line) */
+.nav { background: none; border-bottom: 0; padding-top: 8px; }
+.nav__bar { position: relative; padding: 0; }
+.nav__bar::before { content: ""; position: absolute; z-index: -1; inset: 0 -14px; border-radius: 999px;
+  background: var(--gd-pill); border: 1px solid var(--gd-rim);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35); backdrop-filter: blur(20px) saturate(1.35);
+  box-shadow: var(--gd-shadow); }
+.nav__logo { font-weight: 750; letter-spacing: -0.03em; }
+.nav__link { font-weight: 600; }
+.nav__link--gh { padding-inline: 9px; }
+.nav__link--gh::before { display: none; }
+.nav__link--gh svg { width: 17px; height: 17px; display: block; transition: transform var(--dur) var(--ease); }
+.nav__link--gh:hover svg, .nav__link--gh:focus-visible svg { transform: translateY(-1px); }
+@media (max-width: 1023px) { .nav.is-open .nav__link--gh svg { width: 22px; height: 22px; } }
+.nav__ctl { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; padding: 0;
+  border: 1px solid var(--gd-rim); background: var(--gd-card); color: var(--ink); cursor: pointer;
+  box-shadow: var(--gd-card-shadow);
+  transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.nav__ctl:hover { transform: translateY(-1px); background: var(--gd-card-strong); }
+.nav__ctl:active { transform: translateY(1px) scale(.97); }
+.nav__ctl svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nav__motion svg { fill: currentColor; stroke: none; }
+.nav__motion .i-play { display: none; }
+html[data-ground-paused] .nav__motion .i-pause { display: none; }
+html[data-ground-paused] .nav__motion .i-play { display: block; }
+.nav__actions { display: flex; align-items: center; gap: 8px; }
+.nav__toggle { border: 1px solid var(--gd-rim); background: var(--gd-card); box-shadow: var(--gd-card-shadow); border-radius: 999px; }
+.nav__menu { left: var(--gut); right: var(--gut); top: calc(100% + 8px); border: 1px solid var(--gd-rim); border-top: 1px solid var(--gd-rim);
+  border-radius: 24px; background: var(--gd-card-strong);
+  -webkit-backdrop-filter: blur(26px) saturate(1.3); backdrop-filter: blur(26px) saturate(1.3);
+  box-shadow: 0 40px 80px -40px rgb(28 12 26 / .48); padding: var(--s-7) 0 var(--s-7); }
+.nav__menu .panel { background: var(--gd-card); border: 1px solid var(--gd-rim); }
+@media (max-width: 1023px) {
+  .nav__bar::before { inset: 0 -10px; }
+  .nav:not(.is-open) .nav__actions > .nav__ctl { display: inline-grid; }
+  .nav.is-open .nav__links { top: calc(var(--nav) + 10px); bottom: 96px; left: 10px; right: 10px; border-radius: 24px;
+    background: var(--gd-card-strong); border: 1px solid var(--gd-rim);
+    -webkit-backdrop-filter: blur(26px) saturate(1.3); backdrop-filter: blur(26px) saturate(1.3); }
+  .nav.is-open .nav__actions { left: 10px; right: 10px; bottom: 10px; border-radius: 20px;
+    background: var(--gd-card-strong); border: 1px solid var(--gd-rim);
+    -webkit-backdrop-filter: blur(26px) saturate(1.3); backdrop-filter: blur(26px) saturate(1.3); }
+  .nav.is-open .nav__ctl { width: 100%; height: 44px; }
+}
+
+.bracket-window__bar, .pipe-bar, .risk-bar, .ledger-bar, .chart-bar, .attr-bar, .config-bar { border-bottom: 1px solid var(--line); }
+
+/* the bracket: with the results, under the attribution; sized to the row it sits in */
+#results .bracket-window { margin-top: var(--s-6); height: clamp(300px, calc(100svh - 462px), 440px); }
+@media (min-width: 1024px) and (max-width: 1279px) { #results .bracket-window { height: 330px; margin-top: var(--s-5); } }
+@media (min-width: 640px) and (max-width: 1023px) {
+  /* the results hold two screens: the chart fills the first, the copy the second;
+     the bracket and the attribution window wait for a wider screen (or the phone stack) */
+  #results > .wrap { grid-template-rows: auto auto; }
+  #results > .wrap > .group:first-child { min-height: 65svh; }
+  #results .attr-window, #results .bracket-window { display: none; }
+}
+@media (max-width: 639px) {
+  #results .attr-window { display: none; }
+  #results .bracket-window { height: 220px; margin-top: var(--s-4); }
+}
+
+/* numbers: the data tones carry meaning */
+#trades .ledger li:nth-child(2) .rows__value { color: var(--coral); }
+#trades .ledger .net .rows__value { color: var(--teal); }
+.attr-row--neg .v { color: var(--coral); }
+.chart-dot { box-shadow: 0 0 0 4px color-mix(in oklab, var(--p-accent) 16%, transparent); }
+.chart-date { white-space: nowrap; }
+.verdict dd { font-weight: 760; }
+.flag b { color: var(--coral); }
+
+/* a pipeline node's focus must read at phone size: a ring plus a stroke change on the node itself */
+.pipe-svg .pn:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.pipe-svg .pn:focus-visible { filter: drop-shadow(0 0 3px color-mix(in oklab, var(--action) 60%, transparent)); }
+
+/* the thesis: the statement, the copy and the sketch share one screen */
+#thesis > .wrap { justify-content: center; }
+#thesis .thesis-foot .sheet-meta { color: var(--muted); }
+
+/* the moment's statement keeps its letters inside its own box */
+#thesis .mo-la__type { overflow: clip; padding-block: .1em; font-size: clamp(46px, 8.2vw, 118px); max-width: 18ch; }
+@media (max-width: 639px) { #thesis .mo-la__type { font-size: clamp(44px, 11.5vw, 52px); max-width: 16ch; } }
+
+/* the risk protocol on a tablet and a small laptop: the window grows to its screen,
+   the cap columns spread to theirs, so no bare band opens between them */
+@media (min-width: 640px) and (max-width: 1279px) {
+  #risk > .wrap > .group:first-child > .risk-window { flex: 1 1 auto; min-height: 0;
+    display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  #risk .risk-body { align-content: start; }
+  #risk .risk-chart { align-self: center; }
+  #risk > .wrap > .group:last-child > .cap-grid { flex: 1 1 auto; min-height: 0; }
+  #risk .cap-col { display: flex; flex-direction: column; }
+  #risk .cap-col > .rows { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; }
+  #risk .risk-link { margin-top: var(--s-4); }
+}
+
+/* the footer: glass statement on the stage */
+.footer.closing { border-top: 0; }
+/* the one action keeps one look on both grounds: the night's rose rides onto the lit close;
+   its focus ring switches to the slab's ink so it stays visible on the pale paper */
+.footer--statement { --action: var(--p-action); --action-ink: var(--p-action-ink); }
+.footer--statement :focus-visible { outline-color: var(--ground-ink); }
+/* the closing slab is the light print: its focus ring is the slab's ink, not the page action */
+footer.closing :focus-visible { outline-color: var(--ground-ink); }
+.footer__credit { font-size: var(--t-small); color: var(--muted); }
+.footer__credit a { color: var(--ink); }
+.footer__legal { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter);
+  align-items: baseline; justify-content: normal; }
+.footer__legal > span:first-child { grid-column: 1 / span 6; }
+.footer__credit { grid-column: 7 / span 5; }
+.footer__legal > .socials { grid-column: 12; justify-self: end; }
+@media (max-width: 767px) {
+  .footer__legal { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .footer__legal > span:first-child, .footer__credit, .footer__legal > .socials { grid-column: 1; justify-self: start; }
+}
+</style>
+</head>
+<body>
+<!-- type: software
+     deal: client-pinned theme (probability-network brief), night only: the supplied render's ice-rose
+           and cyan filaments behind a smoked glass stage, a drifting constellation over it, glass panels on
+           20px cards, 999px pill controls, Manrope; cyan / rose / lavender data tones; paper is the daylight
+           print. Structure, sections, copy and the letters-assemble moment kept.
+     effect: one documented ground loop (canvas constellation + 160 s render drift), paused from the nav;
+             moment: letters-assemble in #thesis
+     ground: probability-network render (assets/bg/probability-net.jpg), client-supplied -->
+
+
+
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <a class="nav__logo" href="#top"><span class="mark" data-mark="dots" aria-hidden="true"></span>3HornedBull</a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item">
+        <a class="nav__link" href="#pipeline">Pipeline <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <div class="menu-col span-3">
+              <p class="t-label">The path</p>
+              <a href="#pipeline">Pipeline<span>Eleven live stages, one path</span></a>
+              <a href="#risk">Risk<span>Caps, stops and breakers</span></a>
+            </div>
+            <div class="menu-col span-3">
+              <p class="t-label">The record</p>
+              <a href="#trades">Trades<span>Two decisions, one close</span></a>
+              <a href="#results">Results<span>The week-one curve</span></a>
+            </div>
+            <a class="menu-card span-3 start-10" href="#trades">
+              <div class="panel">
+                <div class="mono" style="display:grid;gap:8px;padding:16px;font-size:12px;color:var(--ink)">
+                  <span style="color:var(--muted)">27 Nov · digest</span>
+                  <span style="display:flex;justify-content:space-between;gap:12px"><span>NVDA buy</span><b style="font-weight:500">+23.72</b></span>
+                  <span style="display:flex;justify-content:space-between;gap:12px"><span>NVDA exit</span><b style="font-weight:500">−12.93</b></span>
+                  <span style="display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:8px"><span>net</span><b style="font-weight:500">+10.79</b></span>
+                </div>
+              </div>
+              <span class="t-card">The first closed trade</span>
+              <span class="t-small muted">One round trip, opened and stopped on time</span>
+            </a>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="#risk">Risk</a></div>
+      <div class="nav__item"><a class="nav__link" href="#trades">Trades</a></div>
+      <div class="nav__item"><a class="nav__link" href="#results">Results</a></div>
+      <div class="nav__item"><a class="nav__link" href="#about">About</a></div>
+      <div class="nav__item"><a class="nav__link nav__link--gh" href="https://github.com/junxie1138-spec/MooMooLLMProbabilityBot" target="_blank" rel="noopener noreferrer" aria-label="3HornedBull on GitHub (opens in a new tab)" title="GitHub repository"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a></div>
+    </nav>
+    <div class="nav__actions">
+      <button class="nav__ctl nav__motion" type="button" aria-label="Pause background motion" aria-pressed="false">
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5.5" width="3.2" height="13" rx="1.1"/><rect x="13.8" y="5.5" width="3.2" height="13" rx="1.1"/></svg>
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 5.9v12.2c0 .9 1 1.5 1.8 1l9.1-6.1c.7-.5.7-1.5 0-2l-9.1-6.1c-.8-.5-1.8.1-1.8 1Z"/></svg>
+      </button>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+
+  <section class="hero hero--word" id="hero" data-enter aria-labelledby="hero-h">
+    <canvas class="hero-net" id="ground-net" aria-hidden="true"></canvas>
+    <div class="wrap">
+      <div class="hero-text hero__in">
+        <div>
+          <p class="hero-notice">Paper account<span class="sep">·</span>Moomoo × Qoder challenge</p>
+          <h1 id="hero-h">3HornedBull, a probability trading bot</h1>
+          <p class="hero__lead">Each 15-minute bar, it prices a four-bar distribution for every name in four baskets and trades only if net EV clears a 5 bp buffer.</p>
+        </div>
+        <dl class="hero__facts">
+          <div><dt>Risk a trade</dt><dd>0.35% of equity</dd></div>
+          <div><dt>Gates per entry</dt><dd>26, persisted</dd></div>
+          <div><dt>Book</dt><dd>Paper only</dd></div>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="section rule" id="thesis" data-moment="letters-assemble" aria-labelledby="thesis-h">
+    <div class="wrap">
+      <h2 class="mo-la__type" id="thesis-h">Probability, not assumed profit.</h2>
+      <div class="grid grid--top thesis-body">
+        <div class="span-6 thesis-copy">
+          <p class="mo-la__sub">The test is whether a pooled four-bar distribution keeps positive expected value after entry, exit and borrow costs under the competition's caps. The paper book reports every result, including the ones that argue against it.</p>
+          <div class="thesis-foot">
+            <p class="sheet-meta">4-bar horizon · 5 bp net-EV buffer · 26 persisted gates</p>
+          </div>
+        </div>
+        <figure class="span-6 start-7 thesis-sketch" role="img" aria-label="A pooled four-bar return distribution for one instrument family, with the cost hurdle at 5 basis points and the positive net-EV tail shaded; the shaded tail is what the gate requires before any entry.">
+          <span class="sheet-meta" aria-hidden="true">02 · the thesis</span>
+          <svg viewBox="0 0 560 300" aria-hidden="true">
+            <g stroke="currentColor" stroke-width="1" opacity=".14">
+              <line x1="36" y1="36" x2="540" y2="36"/>
+              <line x1="36" y1="100" x2="540" y2="100"/>
+              <line x1="36" y1="164" x2="540" y2="164"/>
+              <line x1="36" y1="228" x2="540" y2="228"/>
+              <line x1="36" y1="36" x2="36" y2="228"/>
+              <line x1="162" y1="36" x2="162" y2="228"/>
+              <line x1="288" y1="36" x2="288" y2="228"/>
+              <line x1="414" y1="36" x2="414" y2="228"/>
+              <line x1="540" y1="36" x2="540" y2="228"/>
+            </g>
+            <path d="M36 224 C 100 221, 150 210, 200 170 C 250 130, 280 92, 320 90 C 372 88, 420 140, 470 184 C 500 210, 520 222, 540 225"
+              fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M414 228 L 414 128 C 444 132, 480 168, 540 225 Z" fill="currentColor" opacity=".12"/>
+            <path d="M414 128 C 444 132, 480 168, 540 225" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="5 4"/>
+            <line x1="414" y1="36" x2="414" y2="228" stroke="currentColor" stroke-width="1.2" stroke-dasharray="6 4"/>
+            <g font-family="Manrope, system-ui, sans-serif" font-size="11" fill="currentColor">
+              <text class="sk-aux" x="36" y="24" opacity=".62">pooled four-bar windows · one pool per family</text>
+              <text x="36" y="248">down</text>
+              <text x="288" y="248" text-anchor="middle">flat</text>
+              <text x="540" y="248" text-anchor="end">up</text>
+              <text class="sk-aux" x="404" y="262" text-anchor="end">cost + 5 bp</text>
+              <text class="sk-aux" x="424" y="84" opacity=".8">net EV &gt; 0</text>
+              <text class="sk-aux" x="36" y="286" opacity=".62">four bars ahead · 15-minute bars</text>
+            </g>
+            <g stroke="currentColor" stroke-width="1" opacity=".5">
+              <line x1="36" y1="232" x2="540" y2="232"/>
+              <line x1="36" y1="228" x2="36" y2="236"/>
+              <line x1="288" y1="228" x2="288" y2="236"/>
+              <line x1="540" y1="228" x2="540" y2="236"/>
+            </g>
+          </svg>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+    <section class="section rule" id="pipeline" aria-labelledby="pipeline-h" style="--h: 2">
+    <div class="wrap">
+      <div class="section-head section-head--row">
+        <div>
+          <h2 id="pipeline-h">13 stage pipeline (Click the nodes)</h2>
+          <p>Eleven live stages and two that stay off. The model reads the news and reviews allocations; it cannot create an entry the gates did not approve.</p>
+        </div>
+        <span class="sheet-meta" aria-hidden="true">03 · the pipeline</span>
+      </div>
+      <div class="pipe-frame fill" data-ui data-visual data-pipe-map="main">
+        <div class="pipe-bar">
+          <span class="pipe-bar__mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.6" y="2.4" width="5" height="4" rx="1"/><rect x="9.4" y="9.6" width="5" height="4" rx="1"/><path d="M6.6 4.4h2.2a1.2 1.2 0 0 1 1.2 1.2v3.2a1.2 1.2 0 0 0 1.2 1.2h1.8"/></svg></span>
+          <span class="pipe-bar__id">
+            <span class="pipe-bar__title">pipeline / directional-v1</span>
+            <span class="pipe-bar__sub">live map · paper only</span>
+          </span>
+          <span class="pipe-chips"><span class="pipe-chip pipe-chip--on">allocator on</span><span class="pipe-chip pipe-chip--on">shorts on</span><span class="pipe-chip">research off</span><span class="pipe-chip">arrangement off</span></span>
+        </div>
+        <div class="pipe-shell">
+          <div class="pipe-stage">
+            <div class="pipe-canvas" role="group" aria-label="The pipeline map: 25 nodes in three lanes. Drag to pan, use the controls to zoom, and pick a node to read what it does.">
+              <div class="pipe-world">
+                <svg class="pipe-wires" width="1240" height="1620" aria-hidden="true"><defs><marker id="pipe-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="var(--fc-wire)"/></marker><marker id="pipe-arrow-live" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="var(--fc-accent)"/></marker><marker id="pipe-arrow-rose" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="var(--fc-rose)"/></marker></defs></svg>
+                <div class="pipe-nodes"></div>
+                <span class="pipe-annot" style="left:590px;top:1584px;transform:translateX(-50%)" aria-hidden="true">main entry path ends</span>
+              </div>
+              <div class="pipe-tools">
+                <button type="button" class="pipe-zoom" data-pipe="zoom-out" aria-label="Zoom out">−</button>
+                <button type="button" data-pipe="fit">Fit all</button>
+                <button type="button" class="pipe-zoom" data-pipe="zoom-in" aria-label="Zoom in">+</button>
+                <button type="button" data-pipe="motion" aria-pressed="false">Pause motion</button>
+              </div>
+            </div>
+            <div class="pipe-status">
+              <span><i class="pipe-status__dot"></i><b>25 nodes</b> · <b>28 connections</b></span>
+              <span>static map · no live services</span>
+            </div>
+            <div class="pipe-path" role="group" aria-label="The thirteen stages">
+              <span class="pipe-path__label">Guided path</span>
+              <div class="pipe-path__list"></div>
+            </div>
+          </div>
+          <aside class="pipe-inspect" aria-label="Stage inspector">
+            <div class="pipe-inspect__head">
+              <h3>Stage inspector</h3>
+              <p>Pick a stage to trace it; pick a node to read its role and rules.</p>
+            </div>
+            <div class="pipe-inspect__body" role="region" aria-live="polite" aria-label="The selected stage or node"></div>
+          </aside>
+        </div>
+      </div>
+      <div class="pipe-legend" aria-hidden="true">
+        <span><svg viewBox="0 0 22 12"><path class="lg-q" d="M4 1 H18 L21 6 L18 11 H4 L1 6 Z"/></svg>QCA cloud agent</span>
+        <span><svg viewBox="0 0 22 12"><rect class="lg-c" x="1" y="1" width="20" height="10"/></svg>deterministic</span>
+        <span><svg viewBox="0 0 22 12"><rect class="lg-a" x="1" y="1" width="20" height="10" rx="2.5"/></svg>application</span>
+        <span><svg viewBox="0 0 22 12"><rect class="lg-d" x="1" y="1" width="20" height="10"/></svg>external data</span>
+        <span><svg viewBox="0 0 22 12"><path class="lg-off" d="M1 6 H21"/></svg>off</span>
+        <span class="pipe-offline">click a stage or a node</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section rule" id="dream" aria-labelledby="dream-h" style="--h: 2">
+    <div class="wrap">
+      <div class="section-head section-head--row">
+        <div>
+          <h2 id="dream-h">The dream reviewer loop: how it works</h2>
+          <p>A self-learning loop for the QCA agents: every completed forecast is reviewed, and what the loop learns feeds back into sharper prompts and better decisions.</p>
+        </div>
+        <span class="sheet-meta" aria-hidden="true">04 · the dream loop</span>
+      </div>
+      <div class="pipe-frame fill" data-ui data-visual data-pipe-map="dream" data-pipe-mark="dream">
+        <div class="pipe-bar">
+          <span class="pipe-bar__mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13.2 1.8v3h-3"/></svg></span>
+          <span class="pipe-bar__id">
+            <span class="pipe-bar__title">dream / review-loop</span>
+            <span class="pipe-bar__sub">self-learning loop · paper only</span>
+          </span>
+          <span class="pipe-chips"><span class="pipe-chip pipe-chip--on">review-only</span><span class="pipe-chip">agent off</span><span class="pipe-chip">live off</span></span>
+        </div>
+        <div class="pipe-shell">
+          <div class="pipe-stage">
+            <div class="pipe-canvas" role="group" aria-label="The dream reviewer loop: 12 nodes in one self-learning cycle. Drag to pan, use the controls to zoom, and pick a node to read what it does.">
+              <div class="pipe-world" style="height:1440px">
+                <svg class="pipe-wires" width="1240" height="1440" style="height:1440px" aria-hidden="true"><defs><marker id="dream-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="var(--fc-wire)"/></marker><marker id="dream-arrow-live" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="var(--fc-accent)"/></marker><marker id="dream-arrow-rose" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="var(--fc-rose)"/></marker></defs></svg>
+                <div class="pipe-nodes"></div>
+              </div>
+              <div class="pipe-tools">
+                <button type="button" class="pipe-zoom" data-pipe="zoom-out" aria-label="Zoom out">−</button>
+                <button type="button" data-pipe="fit">Fit all</button>
+                <button type="button" class="pipe-zoom" data-pipe="zoom-in" aria-label="Zoom in">+</button>
+                <button type="button" data-pipe="motion" aria-pressed="false">Pause motion</button>
+              </div>
+            </div>
+            <div class="pipe-status">
+              <span><i class="pipe-status__dot"></i><b>12 nodes</b> · <b>12 connections</b></span>
+              <span>static map · no live services</span>
+            </div>
+            <div class="pipe-path" role="group" aria-label="The six stages">
+              <span class="pipe-path__label">Guided path</span>
+              <div class="pipe-path__list"></div>
+            </div>
+          </div>
+          <aside class="pipe-inspect" aria-label="Stage inspector">
+            <div class="pipe-inspect__head">
+              <h3>Stage inspector</h3>
+              <p>Pick a stage to trace it; pick a node to read its role and rules.</p>
+            </div>
+            <div class="pipe-inspect__body" role="region" aria-live="polite" aria-label="The selected stage or node"></div>
+          </aside>
+        </div>
+      </div>
+      <div class="pipe-legend" aria-hidden="true">
+        <span><svg viewBox="0 0 22 12"><rect class="lg-h" x="1" y="1" width="20" height="10" rx="5"/></svg>operator</span>
+        <span><svg viewBox="0 0 22 12"><path class="lg-q" d="M4 1 H18 L21 6 L18 11 H4 L1 6 Z"/></svg>QCA cloud agent</span>
+        <span><svg viewBox="0 0 22 12"><rect class="lg-c" x="1" y="1" width="20" height="10"/></svg>deterministic</span>
+        <span><svg viewBox="0 0 22 12"><path class="lg-off" d="M1 6 H21"/></svg>off</span>
+        <span class="pipe-offline">click a stage or a node</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section rule g2 g2m" id="news" aria-labelledby="news-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head section-head--row">
+          <div>
+            <h2 id="news-h">The leaderboard and Laya: why the news process needs both</h2>
+            <p>News arrives faster than any agent can read it, and every read costs credits. One screens the names; one trims the text.</p>
+          </div>
+          <span class="sheet-meta" aria-hidden="true">05 · the news funnel</span>
+        </div>
+        <div class="grid grid--top why-grid">
+          <div class="span-6 why-copy">
+            <p class="why-kicker">01 · the leaderboard</p>
+            <p>A full news day is thousands of items across the tradeable list, and most never matter<span class="why-more">: one story syndicated by fifteen outlets, a filing that changes nothing, a name outside the universe</span>. Reading everything is slow, expensive and mostly wasted.</p>
+            <p>So the bot ranks before it reads: every 15-minute bar it scores each eligible name against its own basket's profile and recent momentum<span class="why-more">, smooths the last few bars and places it in a percentile against its basket and regime</span>. <strong>The best five keep a top-5 flag</strong>, held for two complete bars before entry.</p>
+            <p class="why-extra">A quiet ETF barely moving can rank first while a high-vol name needs far more, and one hot bar cannot fake a streak because flags are read back from the store.</p>
+            <p class="why-stat">15-minute bars · top 5 · two-bar persistence · rank 6 never promoted</p>
+          </div>
+          <div class="span-6 why-visual">
+            <div class="lb-window" data-ui data-visual aria-label="The leaderboard at one bar close: NVDA, MU, AMD and SMH hold the top 5; TSLA is rank 3 but blocked by news, keeps its rank and takes no entry; rank 6 is never promoted into the gap.">
+              <div class="lb-bar"><span class="lb-bar__title">leaderboard / 15-minute bar</span><span class="lb-chips"><span>top 5</span><span>2-bar persistence</span><span>median smoothed</span></span></div>
+              <div class="lb-body">
+                <div class="lb-head"><span>#</span><span>name</span><span>basket</span><span>score</span><span>bars</span><span>state</span></div>
+                <div class="lb-row"><span class="lb-rank">1</span><span class="lb-name">NVDA</span><span class="lb-basket">high_vol</span><span class="lb-score"><i style="width:92%"></i></span><span class="lb-streak">4</span><span class="lb-state lb-state--top">top 5</span></div>
+                <div class="lb-row"><span class="lb-rank">2</span><span class="lb-name">MU</span><span class="lb-basket">high_vol</span><span class="lb-score"><i style="width:88%"></i></span><span class="lb-streak">3</span><span class="lb-state lb-state--top">top 5</span></div>
+                <div class="lb-row"><span class="lb-rank">3</span><span class="lb-name">TSLA</span><span class="lb-basket">high_vol</span><span class="lb-score"><i style="width:81%"></i></span><span class="lb-streak">2</span><span class="lb-state lb-state--blocked">blocked · holds rank</span></div>
+                <div class="lb-row"><span class="lb-rank">4</span><span class="lb-name">AMD</span><span class="lb-basket">low_vol</span><span class="lb-score"><i style="width:74%"></i></span><span class="lb-streak">6</span><span class="lb-state lb-state--top">top 5</span></div>
+                <div class="lb-row"><span class="lb-rank">5</span><span class="lb-name">SMH</span><span class="lb-basket">broad_etf</span><span class="lb-score"><i style="width:71%"></i></span><span class="lb-streak">2</span><span class="lb-state lb-state--top">top 5</span></div>
+                <div class="lb-row lb-row--next"><span class="lb-rank">6</span><span class="lb-name">INTC</span><span class="lb-basket">low_vol</span><span class="lb-score"><i style="width:68%"></i></span><span class="lb-streak">3</span><span class="lb-state lb-state--next">rank 6 · never promoted</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="group">
+        <div class="grid grid--top why-grid">
+          <div class="span-6 why-copy">
+            <p class="why-kicker">02 · Laya</p>
+            <p>Reading is the expensive part: every interpretation is a paid agent call inside a fixed budget<span class="why-more"> (a 120-second slot each tick, a token ledger for the day). Send a whole article for every item and the credits are gone before the interesting names are touched</span>.</p>
+            <p>Laya runs before the agent, entirely local and deterministic — no model, no credits. It scans each article sentence by sentence for universe names and category keywords and passes on only the matched sentences plus one neighbour on each side.<span class="why-more"> The rest stays in the store, unread.</span></p>
+            <p>An item enters only when a name and a keyword, or a trusted source, matched. The agent reads a handful of sentences and still reaches the same conclusion. It is our take on Jev, the better-known version of the same trick.</p>
+            <p class="why-stat">60 s poll · entity + keyword gate · matched sentences + context · hints are non-authoritative</p>
+          </div>
+          <div class="span-6 why-visual">
+            <div class="ly-window" data-ui data-visual aria-label="Laya on one article: a matched ticker sentence and a matched guidance sentence, each with one neighbour kept; the agent reads the five kept sentences instead of all eighteen, and the rest stays in the store.">
+              <div class="ly-bar"><span class="ly-bar__title">laya / admission</span><span class="ly-chips"><span>local</span><span>no credits</span><span>deterministic</span></span></div>
+              <div class="ly-body">
+                <div class="ly-doc">
+                  <p class="ly-doc__title">Micron lifts guidance as memory demand tightens</p>
+                  <p>Micron Technology reports after the close on Wednesday.</p>
+                  <p class="ly-kept">The company raised its quarterly outlook on Tuesday, citing tighter supply across the memory market.</p>
+                  <p><mark>Micron Technology (MU) said memory pricing improved through the quarter.</mark></p>
+                  <p class="ly-kept">Analysts had expected a flatter guide after last month's print.</p>
+                  <p class="ly-fill">Suppliers flagged lead times running into next year.</p>
+                  <p class="ly-fill">Distributors have been rebuilding inventory since the spring.</p>
+                  <p><mark>Guidance for the current quarter now stands above the street's consensus.</mark></p>
+                  <p class="ly-kept">Trading volume in the name was modest into the close.</p>
+                  <p class="ly-fill">Peers in the basket moved with it through the afternoon.</p>
+                  <p class="ly-fill">The wider market traded sideways ahead of the print.</p>
+                  <p class="ly-fill">Options open interest was light across the front month.</p>
+                  <p class="ly-fill">No other filing matched the universe screen today.</p>
+                  <p class="ly-fill">Contract pricing terms were not disclosed.</p>
+                  <p class="ly-fill">Management will take questions at four.</p>
+                  <p class="ly-fill">A replay will be posted on the investor site.</p>
+                  <p class="ly-fill">Sell-side notes are due before the open.</p>
+                  <p class="ly-fill">The company declined to comment further.</p>
+                  <p class="ly-fill">Editing by the desk.</p>
+                  <p class="ly-rest">the full text stays stored · only the marked lines travel</p>
+                </div>
+                <div class="ly-read">
+                  <p class="ly-read__label">what the agent receives</p>
+                  <div class="ly-flow"><span class="ly-step">18 sentences</span><span class="ly-arr">↓</span><span class="ly-step ly-step--hot">5 kept</span><span class="ly-arr">↓</span><span class="ly-step">1 agent read</span></div>
+                  <div class="ly-keys"><span class="ly-key ly-key--hit">MU</span><span class="ly-key">NVDA</span><span class="ly-key ly-key--hit">guidance</span><span class="ly-key ly-key--hit">memory</span><span class="ly-key">trusted source</span></div>
+                  <p class="ly-note ly-note--mid">hints stay non-authoritative</p>
+                  <p class="ly-note">no match for 8 h · the item escalates</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section rule g2 g2m" id="risk" aria-labelledby="risk-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head section-head--row">
+          <div>
+            <h2 id="risk-h">The risk protocol, 26 gates</h2>
+            <p>Risk is computed before every scan. Size follows a fixed budget and the stop distance; the caps decide what survives.</p>
+          </div>
+          <span class="sheet-meta" aria-hidden="true">06 · the risk protocol</span>
+        </div>
+        <div class="risk-window" role="img" data-ui data-visual aria-label="Sizing: 0.35% base risk multiplied by the confidence, volatility, drawdown and correlation multipliers gives the risk budget; the budget divided by the 1.5 ATR stop gives the notional; the smallest cap room wins. The cap bars run from a single name at 8 percent, a cluster at 10, cash and sector at 25, competition at 40 and gross at 75; the single-name room is shortest.">
+          <div class="risk-bar">
+            <span class="risk-bar__title">sizing / stop-risk</span>
+            <span class="risk-chips"><span><b>0.35%</b> base risk</span><span>1.5 × ATR stop</span><span>4-bar horizon</span><span>no target</span></span>
+          </div>
+          <div class="risk-body">
+            <div class="risk-formula">
+              <div class="rf-row">
+                <span class="rf-key">1 · risk budget</span>
+                <p class="chain"><b>0.35%</b> <span class="fx-op">×</span> confidence 0.5–1.5 <span class="fx-op">×</span> volatility 0.5 <span class="fx-op">×</span> drawdown 0.5 <span class="fx-op">×</span> correlation 0.5 <span class="fx-op">→</span> <span class="fout">risk</span></p>
+              </div>
+              <div class="rf-row">
+                <span class="rf-key">2 · notional</span>
+                <p class="chain">risk <span class="fx-op">÷</span> 1.5 × ATR(10 sessions) <span class="fx-op">→</span> <span class="fout">size</span></p>
+                <p class="sizing-note">stop clamped to 100–300 bp · whole shares · minimum $50 notional</p>
+              </div>
+              <div class="rf-row">
+                <span class="rf-key">3 · the smallest room wins</span>
+                <p class="chain">single 8% <span class="fx-op">·</span> basket <span class="fx-op">·</span> gross 75% <span class="fx-op">·</span> cash 25% <span class="fx-op">·</span> sector 25% <span class="fx-op">·</span> cluster 10% <span class="fx-op">·</span> competition 40% <span class="fx-op">→</span> <span class="fout">min</span></p>
+              </div>
+              <div class="risk-mini risk-mini--col">
+                <div><span class="k">risk a trade</span><span class="v">0.35% of equity</span></div>
+                <div><span class="k">stop distance</span><span class="v">1.5 × ATR · 100–300 bp</span></div>
+                <div><span class="k">time exit</span><span class="v">four bars · no target</span></div>
+                <div><span class="k">close buffer</span><span class="v">last 5 minutes</span></div>
+                <div><span class="k">gap through stop</span><span class="v">exits at the adverse open</span></div>
+              </div>
+            </div>
+            <div class="risk-chart">
+              <svg viewBox="0 0 560 268" aria-hidden="true">
+                <g font-family="Manrope, system-ui, sans-serif" font-size="11" fill="currentColor">
+                  <text x="0" y="12" opacity=".62">cap room · % of equity</text>
+                  <text x="560" y="12" text-anchor="end" fill="var(--accent)" opacity=".9">the smallest room wins</text>
+                </g>
+                <g stroke="currentColor" stroke-width="1" opacity=".14">
+                  <line x1="140" y1="26" x2="140" y2="242"/>
+                  <line x1="260" y1="26" x2="260" y2="242"/>
+                  <line x1="500" y1="26" x2="500" y2="242"/>
+                </g>
+                <g fill="currentColor" opacity=".26">
+                  <rect x="140" y="80" width="48" height="12" rx="2"/>
+                  <rect x="140" y="116" width="120" height="12" rx="2"/>
+                  <rect x="140" y="152" width="120" height="12" rx="2"/>
+                  <rect x="140" y="188" width="192" height="12" rx="2"/>
+                  <rect x="140" y="224" width="360" height="12" rx="2"/>
+                </g>
+                <rect x="140" y="44" width="38" height="12" rx="2" fill="var(--accent)"/>
+                <g font-family="Manrope, system-ui, sans-serif" font-size="11" fill="currentColor">
+                  <text x="0" y="54">Single name</text><text x="552" y="54" text-anchor="end" fill="var(--accent)">8%</text>
+                  <text x="0" y="90">Cluster</text><text x="552" y="90" text-anchor="end">10%</text>
+                  <text x="0" y="126">Cash floor</text><text x="552" y="126" text-anchor="end">25%</text>
+                  <text x="0" y="162">Sector</text><text x="552" y="162" text-anchor="end">25%</text>
+                  <text x="0" y="198">Competition</text><text x="552" y="198" text-anchor="end">40%</text>
+                  <text x="0" y="234">Gross</text><text x="552" y="234" text-anchor="end">75%</text>
+                  <text x="140" y="262" opacity=".62">share of equity</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="cap-grid">
+          <div class="cap-col">
+            <span class="t-label">Position caps</span>
+            <ul class="rows" data-edge-free>
+              <li><span class="rows__name">Single name</span><span class="rows__value">8%</span></li>
+              <li><span class="rows__name">One bot position</span><span class="rows__value">25%</span></li>
+              <li><span class="rows__name">Total gross</span><span class="rows__value">75%</span></li>
+              <li><span class="rows__name">Cash floor</span><span class="rows__value">25%</span></li>
+              <li><span class="rows__name">Sector</span><span class="rows__value">25%</span></li>
+              <li><span class="rows__name">Cluster</span><span class="rows__value">10%</span></li>
+            </ul>
+          </div>
+          <div class="cap-col">
+            <span class="t-label">Basket ceilings</span>
+            <ul class="rows" data-edge-free>
+              <li><span class="rows__name">Broad ETF</span><span class="rows__value">35%</span></li>
+              <li><span class="rows__name">Low volatility</span><span class="rows__value">25%</span></li>
+              <li><span class="rows__name">High volatility</span><span class="rows__value">10%</span></li>
+              <li><span class="rows__name">Leveraged</span><span class="rows__value">5%</span></li>
+              <li><span class="rows__name">Competition, one stock</span><span class="rows__value">40%</span></li>
+              <li><span class="rows__name">Competition, positions</span><span class="rows__value">100</span></li>
+            </ul>
+          </div>
+          <div class="cap-col">
+            <span class="t-label">Circuit breakers</span>
+            <ul class="rows" data-edge-free>
+              <li><span class="rows__name">Daily loss stop</span><span class="rows__value">3%</span></li>
+              <li><span class="rows__name">Drawdown kill</span><span class="rows__value">10%</span></li>
+              <li><span class="rows__name">PM drawdown bands</span><span class="rows__value">2 / 5 / 10%</span></li>
+              <li><span class="rows__name">Day P&amp;L bands</span><span class="rows__value">1.5 / 3%</span></li>
+              <li><span class="rows__name">Auto closes a day</span><span class="rows__value">3</span></li>
+              <li><span class="rows__name">Operator</span><span class="rows__value">pause · flatten · kill</span></li>
+            </ul>
+          </div>
+          <div class="cap-col">
+            <span class="t-label">Order limits</span>
+            <ul class="rows" data-edge-free>
+              <li><span class="rows__name">Entries per bar</span><span class="rows__value">1</span></li>
+              <li><span class="rows__name">Entries a session</span><span class="rows__value">10</span></li>
+              <li><span class="rows__name">Legs a session</span><span class="rows__value">40</span></li>
+              <li><span class="rows__name">Competition orders a day</span><span class="rows__value">200</span></li>
+              <li><span class="rows__name">Minimum notional</span><span class="rows__value">$50</span></li>
+              <li><span class="rows__name">Share size</span><span class="rows__value">whole shares</span></li>
+            </ul>
+          </div>
+          <div class="cap-col">
+            <span class="t-label">Gate and costs</span>
+            <ul class="rows" data-edge-free>
+              <li><span class="rows__name">Net EV buffer</span><span class="rows__value">&gt; 5 bp</span></li>
+              <li><span class="rows__name">Entry cost</span><span class="rows__value">5.5 bp</span></li>
+              <li><span class="rows__name">Stop exit</span><span class="rows__value">10 bp</span></li>
+              <li><span class="rows__name">Time exit</span><span class="rows__value">4 bp</span></li>
+              <li><span class="rows__name">Quote drift</span><span class="rows__value">≤ 100 bp</span></li>
+              <li><span class="rows__name">Decision TTL</span><span class="rows__value">900 s</span></li>
+            </ul>
+          </div>
+          <div class="cap-note">
+            <p>Managed protection is not a broker-side stop. A stopped process, a connector outage or a delayed quote can leave a position unprotected.</p>
+            <p class="sheet-meta">shorts armed 27 Nov · borrow 5 bp a day · three operator facts required</p>
+          </div>
+        </div>
+        <p class="risk-link"><a class="link" href="#about">Read the config</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section rule" id="fails" aria-labelledby="fails-h" style="--h: 2">
+    <div class="wrap">
+      <div class="section-head section-head--row">
+        <div>
+          <h2 id="fails-h">What failed, and what worked</h2>
+          <p>The bot made no trade until the final day of the contest. Here is why, pass by pass.</p>
+        </div>
+        <span class="sheet-meta" aria-hidden="true">07 · the record</span>
+      </div>
+      <div class="fail-window" data-ui data-visual>
+        <div class="fail-bar">
+          <span class="fail-bar__title">build log / nov 17 → nov 30</span>
+          <span class="fail-bar__meta">7 passes · 586 forecasts · 1 round trip</span>
+        </div>
+        <ol class="fail-log">
+          <li class="fail-entry">
+            <p class="fail-date">Nov 17</p>
+            <div class="fail-main">
+              <h3 class="fail-title">Connected to the broker, enforced the contest rules</h3>
+              <p class="fail-sum">Got the bot legally plugged in and allowed to trade.</p>
+            </div>
+            <ul class="fail-points">
+              <li>Swapped the old OpenD daemon for MooMoo's OpenAPI/MCP connector.</li>
+              <li>Locked trading to the contest paper account only.</li>
+              <li>Hard-coded contest limits: 200 orders/day, 100 positions, 40% per stock, $1 price floor, $500M cap floor.</li>
+              <li>Added a daily leaderboard — rank the best 5 names each bar.</li>
+              <li>Volatility-based sizing; caps checked jointly so two buys can't break the cash floor.</li>
+            </ul>
+          </li>
+          <li class="fail-entry">
+            <p class="fail-date">Nov 17–18</p>
+            <div class="fail-main">
+              <h3 class="fail-title">Made LLM trade proposals safe to execute</h3>
+              <p class="fail-sum">First live proposals were unsafe; patched the decision path.</p>
+              <p class="fail-res fail-res--loss">Result: 10 proposals, zero fills.</p>
+            </div>
+            <ul class="fail-points">
+              <li>Reject malformed agent output; trust only verified prices.</li>
+              <li>Proposals carry a target weight, not a delta — retries can't double-buy.</li>
+              <li>Decisions expire; price re-checked before sending.</li>
+              <li>Syndicated-news cooldown: one story, fifteen outlets, one decision.</li>
+              <li>Per-cycle agent budgets; fast lane for hard events, slow lane for noise.</li>
+            </ul>
+          </li>
+          <li class="fail-entry">
+            <p class="fail-date">Nov 19</p>
+            <div class="fail-main">
+              <h3 class="fail-title">New engine: LLM estimates odds, code places trades</h3>
+              <p class="fail-sum">Replaced "LLM picks a trade" with "LLM estimates odds; math decides."</p>
+              <p class="fail-res fail-res--win">Result: built and QA'd — 1,360 tests green.</p>
+            </div>
+            <ul class="fail-points">
+              <li>LLM forecaster answers: chance of target, stop, direction.</li>
+              <li>Python builds historical base rates for the same setup.</li>
+              <li>Blend the two; the LLM's weight must be earned by accuracy.</li>
+              <li>Code owns expected value, gates, size, order.</li>
+              <li>Managed brackets: entry, stop, target, time exit.</li>
+            </ul>
+          </li>
+          <li class="fail-entry">
+            <p class="fail-date">Nov 19–25</p>
+            <div class="fail-main">
+              <h3 class="fail-title">Diagnosed the zero-trade run</h3>
+              <p class="fail-sum">The engine ran; every forecast died at a gate.</p>
+              <p class="fail-res">Verdict: the gates were right. The odds source had no edge.</p>
+            </div>
+            <ul class="fail-points">
+              <li>586 forecasts. 0 buys.</li>
+              <li>Best expected profit: −0.03 R vs +0.15 R required — all negative.</li>
+              <li>LLM weight never left 0.5 — never proved useful.</li>
+              <li>Direction guesses ~50/50; needed 53%.</li>
+              <li>History too thin: needed 60 windows / 16 days; had ~14.</li>
+              <li>Top-5 slots: same names forever; rank 6+ never considered.</li>
+              <li>Even labelled forecasts lost: mean −0.29 R.</li>
+            </ul>
+          </li>
+          <li class="fail-entry">
+            <p class="fail-date">Nov 20–23</p>
+            <div class="fail-main">
+              <h3 class="fail-title">Fixed coverage and feeds; ruled them out</h3>
+              <p class="fail-sum">Rotated feeds, widened the universe, measured everything.</p>
+              <p class="fail-res">Verdict: coverage wasn't the disease. The probability model was.</p>
+            </div>
+            <ul class="fail-points">
+              <li>Feeds rotate across the whole tradeable list, not the same names.</li>
+              <li>Skip forecasts that can't finish before the close.</li>
+              <li>Record why every candidate was skipped.</li>
+              <li>Built daily universe arrangement: themes, 80 names, sticky membership — shipped off.</li>
+              <li>Built self-learning "dreaming": post-mortem notes, human-approved — off by default.</li>
+            </ul>
+          </li>
+          <li class="fail-entry">
+            <p class="fail-date">Nov 27–30</p>
+            <div class="fail-main">
+              <h3 class="fail-title">Final overhaul: math computes odds, LLM reviews size only</h3>
+              <p class="fail-sum">Retired the LLM forecaster; one deterministic path.</p>
+              <p class="fail-res fail-res--win">Result: first trade — NVDA, +$10.79 net. One round trip; not enough data to claim edge.</p>
+            </div>
+            <ul class="fail-points">
+              <li>Odds = pooled history of four-bar moves, per instrument family.</li>
+              <li>Score every eligible name each bar — rank is a feature, not a gate.</li>
+              <li>Trade only if expected profit beats costs + 5 bp.</li>
+              <li>Stop = ATR-based; exit at four bars or session close. No take-profit.</li>
+              <li>LLM portfolio manager: shrink, keep, or grow size inside hard caps — or say no.</li>
+              <li>One engine. No legacy path, no shadow mode, no selector.</li>
+            </ul>
+          </li>
+          <li class="fail-entry">
+            <p class="fail-date">The misalignment</p>
+            <div class="fail-main">
+              <h3 class="fail-title">Why it felt wrong</h3>
+              <p class="fail-sum">The division of labour was wrong, not the maths.</p>
+              <p class="fail-res">Fix: the LLM reads news and reviews size; math owns odds, expected value, sizing and orders.</p>
+            </div>
+            <ul class="fail-points">
+              <li>The LLM was asked to be a statistician; code made every real decision anyway.</li>
+              <li>The system was built to prove model skill; the contest rewards taking measured risk.</li>
+              <li>Calibration needs months; the contest lasts weeks.</li>
+            </ul>
+          </li>
+        </ol>
+      </div>
+      <div class="fail-compare" data-ui data-visual>
+        <div class="fail-bar">
+          <span class="fail-bar__title">before → after</span>
+          <span class="fail-bar__meta">the LLM's job, era by era</span>
+        </div>
+        <table class="ba-table">
+          <thead>
+            <tr><th scope="col">the question</th><th scope="col">v1 · LLM decides</th><th scope="col" class="ba-col--v2">v2 · LLM guesses odds</th><th scope="col">final · math computes odds</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Who decides</th><td>LLM proposal</td><td class="ba-col--v2">LLM + base-rate blend</td><td>Deterministic scan</td></tr>
+            <tr><th scope="row">Who's considered</th><td>News-triggered names</td><td class="ba-col--v2">Top 5 per bar</td><td>Every eligible name</td></tr>
+            <tr><th scope="row">Entry rule</th><td>Rank + validation</td><td class="ba-col--v2">0.15 R edge + 53% direction</td><td>Profit after costs &gt; 5 bp</td></tr>
+            <tr><th scope="row">Exit</th><td>Agent's choice</td><td class="ba-col--v2">Stop / target / time</td><td>ATR stop + time stop</td></tr>
+            <tr><th scope="row">LLM job</th><td>Research and decide</td><td class="ba-col--v2">Forecast numbers</td><td>Interpret news; review size</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="fail-lesson">
+        <p><span>The lesson</span>A gate that never passes is a signal, not a success. Measure the funnel, not just P&amp;L. Give the LLM a job it can do; retire it when it can't.</p>
+      </div>
+      <p class="fail-gloss">R = one stop-loss worth of risk · bp = 0.01%</p>
+    </div>
+  </section>
+
+  <section class="section rule" id="trades" aria-labelledby="trades-h" style="--hm: 2">
+    <div class="wrap">
+      <div class="section-head section-head--row">
+        <div>
+          <h2 id="trades-h">The trade ledger: 1 round trip</h2>
+          <p>Two decisions in the first week of the directional engine. Both filled; one round trip closed on a time stop.</p>
+        </div>
+        <span class="sheet-meta" aria-hidden="true">08 · the ledger</span>
+      </div>
+      <div class="ledger-window" data-ui data-visual role="group" aria-label="The paper ledger: two NVDA decisions on 27 November, the buy and the time-stop sell with the reason for each, the net attribution, and the week-one funnel.">
+        <div class="ledger-bar">
+          <span class="ledger-bar__title">ledger / paper / week one</span>
+          <span class="paper-stamp"><b>paper</b> fills optimistic</span>
+        </div>
+        <div class="ledger-body">
+          <div class="ledger-main">
+            <p class="sheet-meta" style="margin:6px 0 0">decision · reason · attribution, usd</p>
+            <ul class="rows ledger">
+              <li>
+                <span class="rows__name">27 Nov · NVDA · Buy</span>
+                <span class="rows__value">+23.72</span>
+                <p>Scan: net EV above the 5 bp buffer. Sizing passed, and portfolio_manager accepted the allocation.</p>
+              </li>
+              <li>
+                <span class="rows__name">27 Nov · NVDA · Sell, exit</span>
+                <span class="rows__value">−12.93</span>
+                <p>Risk action: the four-bar time stop. There is no take-profit leg to hit first.</p>
+              </li>
+              <li class="net">
+                <span class="rows__name">Net · one closed trade</span>
+                <span class="rows__value">+10.79</span>
+                <p>NVDA opened and stopped on 27 Nov · mean realized R +0.091 on the closed trade.</p>
+              </li>
+            </ul>
+            <p class="sheet-meta" style="margin-top:var(--s-4)">Attribution per decision, as the 27 Nov weekly digest reports it. The digest calls the result an upper bound on edge.</p>
+          </div>
+          <div class="ledger-side">
+            <div class="funnel">
+              <p class="t-label">week one · the funnel</p>
+              <div class="funnel-row">
+                <div class="fr-top"><span>Forecasts</span><b>12</b></div>
+                <div class="fr-bar"><span style="width:100%"></span></div>
+                <div class="fr-top" style="font-size:12px;color:var(--muted)"><span>1 buy · 11 no-action</span></div>
+              </div>
+              <div class="funnel-row">
+                <div class="fr-top"><span>Decisions</span><b>2</b></div>
+                <div class="fr-bar"><span style="width:17%"></span></div>
+                <div class="fr-top" style="font-size:12px;color:var(--muted)"><span>both filled</span></div>
+              </div>
+              <div class="funnel-row is-last">
+                <div class="fr-top"><span>Closed round trips</span><b>1</b></div>
+                <div class="fr-bar"><span style="width:8.5%"></span></div>
+                <div class="fr-top" style="font-size:12px;color:var(--muted)"><span>NVDA, time stop</span></div>
+              </div>
+              <p class="fr-note">8 of 12 forecasts carry a label; 3 are unlabelable · forecast mean realized R +0.041</p>
+            </div>
+          </div>
+        </div>
+        <div class="ledger-note">
+          <p>Paper fills are optimistic. Managed protection is not a broker-side stop.</p>
+          <a class="link" href="#risk">See the risk protocol</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section rule g2 g2m" id="results" aria-labelledby="results-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head section-head--row">
+          <div>
+            <h2 id="results-h">The trading results</h2>
+            <p>Realized attribution at each weekly digest. The line is flat for one week and steps once, when the NVDA round trip closes.</p>
+          </div>
+          <span class="sheet-meta" aria-hidden="true">09 · the results</span>
+        </div>
+        <div class="chart-frame report-window" data-ui>
+          <div class="chart-bar">
+            <span class="sheet-meta">realized attribution · usd · weekly digest</span>
+            <span class="bw-chip"><b>paper</b></span>
+          </div>
+          <div class="chart-body">
+            <div class="chart-y"><span>10</span><span>5</span><span>0</span></div>
+            <div class="chart-plot">
+              <svg class="grid-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 86 H100"/>
+                <path d="M0 59 H100"/>
+                <path d="M0 32 H100"/>
+                <path class="zero" d="M0 86 H100"/>
+                <path class="area" d="M0 86 H78 V27.7 H100 V86 Z"/>
+                <path class="line" d="M0 86 H78 V27.7 H100"/>
+              </svg>
+              <span class="chart-dot" style="left:38%;top:86%"></span>
+              <span class="chart-dot" style="left:78%;top:27.7%"></span>
+              <span class="chart-call" style="left:78%;top:27.7%">+10.79 net</span>
+              <span class="chart-date" style="left:0;top:88%">20 Nov</span>
+              <span class="chart-date" style="left:100%;top:88%;transform:translateX(-100%)">27 Nov</span>
+              <span class="chart-note" style="left:2%;top:2%">generated 27 Nov 2026 · 13:00 ET</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group results-verdict">
+        <div class="grid grid--top results-body">
+          <div class="span-6">
+            <div class="attr-window" data-ui role="group" aria-label="The NVDA round trip attributed in dollars: the buy contributed 23.72, the time-stop exit cost 12.93, and the net is 10.79.">
+              <div class="attr-bar">
+                <span class="sheet-meta">attribution / usd / one round trip</span>
+                <span class="bw-chip"><b>27 Nov</b></span>
+              </div>
+              <div class="attr-rows">
+                <div class="attr-row"><span class="k">NVDA buy</span><span class="v">+23.72</span><div class="attr-track"><span style="width:100%"></span></div></div>
+                <div class="attr-row attr-row--neg"><span class="k">NVDA exit · time stop</span><span class="v">−12.93</span><div class="attr-track"><span style="width:54.5%"></span></div></div>
+                <div class="attr-row attr-row--net"><span class="k">Net · closed trade</span><span class="v">+10.79</span><div class="attr-track"><span style="width:45.5%"></span></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="span-6 start-7">
+            <div class="bracket-window" data-ui data-visual role="group" aria-label="The managed bracket behind the closed trade: an entry at E, a protective stop 1.5 ATR below it, four bars to a time exit, and no take-profit.">
+              <div class="bracket-window__bar">
+                <span>geometry / managed bracket</span>
+                <span class="bw-chips"><span class="bw-chip"><b>long</b></span><span class="bw-chip">4 bars</span><span class="bw-chip">no target</span></span>
+              </div>
+              <div class="bracket-window__chart" role="img" aria-label="The managed bracket: an entry at E, a protective stop 1.5 ATR below it, four bars to a time exit, and no take-profit.">
+                <svg viewBox="56 78 552 456" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                  <defs>
+                    <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                      <line x1="0" y1="0" x2="0" y2="7" stroke="currentColor" stroke-width="1" opacity=".22"/>
+                    </pattern>
+                  </defs>
+                  <g stroke="currentColor" stroke-width="1" opacity=".12">
+                    <line x1="88" y1="96" x2="576" y2="96"/>
+                    <line x1="88" y1="200" x2="576" y2="200"/>
+                    <line x1="88" y1="304" x2="576" y2="304"/>
+                    <line x1="88" y1="408" x2="576" y2="408"/>
+                    <line x1="88" y1="512" x2="576" y2="512"/>
+                    <line x1="88" y1="96" x2="88" y2="512"/>
+                    <line x1="210" y1="96" x2="210" y2="512"/>
+                    <line x1="332" y1="96" x2="332" y2="512"/>
+                    <line x1="454" y1="96" x2="454" y2="512"/>
+                    <line x1="576" y1="96" x2="576" y2="512"/>
+                  </g>
+                  <rect x="88" y="304" width="488" height="104" fill="url(#hatch)" style="color:var(--ink)"/>
+                  <line x1="88" y1="304" x2="576" y2="304" stroke="currentColor" stroke-width="1.1" stroke-dasharray="6 4"/>
+                  <line x1="88" y1="408" x2="576" y2="408" stroke="currentColor" stroke-width="1.1" stroke-dasharray="6 4"/>
+                  <text x="96" y="294" font-family="Manrope, system-ui, sans-serif" font-size="12" fill="currentColor">entry E</text>
+                  <text x="96" y="430" font-family="Manrope, system-ui, sans-serif" font-size="12" fill="currentColor">stop · 1.5 × ATR · 100–300 bp</text>
+                  <path class="bw-price" d="M 96 330 L 210 300 L 332 266 L 454 286 L 560 258" fill="none" stroke="currentColor" stroke-width="2"/>
+                  <g class="bw-dots" fill="currentColor">
+                    <circle cx="210" cy="300" r="3.4"/><circle cx="332" cy="266" r="3.4"/><circle cx="454" cy="286" r="3.4"/><circle cx="560" cy="258" r="3.4"/>
+                  </g>
+                  <line x1="560" y1="110" x2="560" y2="500" stroke="currentColor" stroke-width="1.3" stroke-dasharray="5 4" opacity=".8"/>
+                  <text x="560" y="102" font-family="Manrope, system-ui, sans-serif" font-size="12" fill="currentColor" text-anchor="end">time stop · C4</text>
+                  <text x="470" y="150" font-family="Manrope, system-ui, sans-serif" font-size="12" fill="currentColor" opacity=".55" text-anchor="end">no take-profit line</text>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section rule" id="about" aria-labelledby="about-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-6 about-main">
+          <div class="section-head">
+            <h2 id="about-h">About the builder</h2>
+            <p>I'm Jay Xie. I built 3HornedBull alone for the Moomoo × Qoder AI Paper Trading Agent Challenge<span class="about-list">: the runtime, the evidence store, the managed brackets, the allocator wiring and this page</span>.</p>
+          </div>
+          <p>The bot is the argument. Every gate, fill and loss keeps its record, including the ones that argue against the thesis. The book is pinned to one paper account, and no live capital is connected.</p>
+          <p class="sheet-meta about-note" style="margin-top:var(--s-6)">the store, the config and the two digests are the record; every number on this page comes from them.</p>
+          <p class="about-sign">Jay Xie</p>
+        </div>
+        <div class="span-6 start-7 about-side">
+          <span class="sheet-meta about-index" aria-hidden="true">10 · the builder</span>
+          <div class="config-window" data-ui data-visual role="group" aria-label="An excerpt of the checked-in configuration: probability engine, 15-minute bars, four-bar horizon, 5 bp EV buffer, 1.5 ATR stop clamped to 100 to 300 bp, 0.35 percent risk a trade, and the entry, time-exit and stop-exit costs.">
+            <div class="config-bar">
+              <span class="config-bar__title">config / config.yaml</span>
+              <span class="pipe-chip pipe-chip--on">paper</span>
+            </div>
+            <pre class="config-code"><span class="c"># every decision snapshots the effective config</span>
+strategy:
+  engine: <span class="n">probability</span>
+probability:
+  bar_minutes: <span class="n">15</span>
+  directional:
+    horizon_bars: <span class="n">4</span>
+    ev_buffer_bp: <span class="n">5.0</span>
+    shorts_enabled: <span class="n">true</span>
+  bracket:
+    sl_atr: <span class="n">1.5</span>
+    min_sl_bp: <span class="n">100</span>
+    max_sl_bp: <span class="n">300</span>
+<span class="ph">  sizing:
+    risk_per_trade_pct: <span class="n">0.35</span>
+  costs:
+    entry_bp: <span class="n">5.5</span>
+    time_exit_bp: <span class="n">4.0</span>
+    stop_exit_bp: <span class="n">10.0</span></span></pre>
+            <div class="config-foot">
+              <span>Python 3.12 · asyncio · SQLite</span>
+              <span>Moomoo paper · Qoder Cloud Agents</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  const KIND_LABEL = { qca: 'QCA agent', calc: 'deterministic', app: 'application', data: 'external data', gate: 'deterministic gate', human: 'operator' };
+  const KIND_BADGE = { qca: 'QCA', calc: 'CALC', app: 'APP', data: 'DATA', gate: 'CALC', human: 'OP' };
+
+  const ICONS = {
+    data: '<ellipse cx="8" cy="4.2" rx="4.6" ry="1.9"/><path d="M3.4 4.2v7.6c0 1.1 2.1 1.9 4.6 1.9s4.6-.8 4.6-1.9V4.2"/><path d="M3.4 8c0 1.1 2.1 1.9 4.6 1.9S12.6 9.1 12.6 8"/>',
+    calc: '<path d="M2 5.2h12M2 10.8h12"/><circle cx="5.8" cy="5.2" r="1.7"/><circle cx="10.2" cy="10.8" r="1.7"/>',
+    qca: '<path d="M5.1 2.4h5.8l2.9 5.6-2.9 5.6H5.1L2.2 8z"/>',
+    app: '<rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.7"/><path d="M2.2 5.8h11.6"/><path d="M4.6 4.3h.01M6.3 4.3h.01"/>',
+    gate: '<path d="M8 2.4l5.6 5.6L8 13.6 2.4 8z"/>',
+    human: '<circle cx="8" cy="5" r="2.5"/><path d="M3.2 13.2c.5-2.3 2.4-3.6 4.8-3.6s4.3 1.3 4.8 3.6"/>'
+  };
+
+  const MAIN = { W: 1240, H: 1620, nodes: [
+    {
+      id: 'sources', kind: 'data', state: 'on', x: 400, y: 40, w: 380, h: 120,
+      title: 'News, filings, broker', body: 'RSS, EDGAR, macro and the paper broker. Bars, quotes, positions and fills.',
+      chips: ['RSS', 'EDGAR', 'MOOMOO'],
+      what: 'The external surface: news and filing feeds, the macro snapshot, and the MooMoo paper broker. Feed items are deduped and age-bounded; broker state is pinned to the paper account. Nothing here is authoritative until the application validates it.',
+      role: 'inputs only, never authoritative',
+      rules: ['feeds are deduped and age-bounded to 7 days', 'broker state is read-only and pinned to the paper account'],
+      note: 'X and Reddit connectors are off.',
+      src: 'feeds.py · macro_context.py · broker/moomoo_mcp.py'
+    },
+    {
+      id: 'admission', kind: 'calc', state: 'on', x: 400, y: 198, w: 380, h: 120,
+      title: 'Feed admission', body: 'Poll, dedupe, then Laya: an entity match plus a category keyword or a trusted source.',
+      chips: ['60 S POLL', 'LAYA GATE'],
+      what: 'Polls feeds every 60 seconds, drops items older than 7 days, stores and dedupes raw items, then applies Laya: an entity match plus a category keyword or a high-reliability source. Only admitted items may be interpreted.',
+      role: 'deterministic · no model',
+      rules: ['raw items are stored even when rejected', 'a recorded item is never interpreted twice', '120 s interpretation budget per tick'],
+      failure: 'A rejected item stays in the store but is never interpreted.',
+      src: 'runtime.py · feeds.py · laya.py'
+    },
+    {
+      id: 'market', kind: 'app', state: 'on', x: 880, y: 198, w: 320, h: 120,
+      title: 'Market data + features', body: 'Completed 15-minute bars, quotes, positions, equity, features. Stale state blocks entries.',
+      chips: ['15-MIN BARS', '60 S FRESH'],
+      what: 'Records completed 15-minute bars with a 370-bar startup backfill, refreshes quotes, positions, equity and metadata, and computes the feature and correlation inputs used by ranking and sizing.',
+      rules: ['mixed adjustment epochs are refused', 'state older than 60 s blocks new entries', 'exits keep working from the last known state'],
+      src: 'bars.py · portfolio.py · runtime.py'
+    },
+    {
+      id: 'interp', kind: 'qca', state: 'on', x: 400, y: 356, w: 380, h: 120,
+      title: 'interpretation', body: 'One bounded cloud call per admitted item. Strict JSON evidence, one repair, then abstain.',
+      chips: ['QCA · EFFICIENT', 'STRICT JSON'],
+      what: 'A bounded cloud call per admitted item returns relevance, sentiment, category, thesis impact, importance, uncertainty and verbatim evidence spans. The macro snapshot is prompt backdrop, never evidence.',
+      role: 'interpret · repair · abstain', agent: 'moomoo-interpretation-worker · efficient',
+      rules: ['only admitted items are read', 'one repair per invalid output', 'a token ledger caps the day'],
+      failure: 'A timeout or invalid output after repair produces an explicit abstain. It never invents evidence.',
+      note: 'Without a QCA key every interpretation abstains.',
+      src: 'interpret.py · qca_transport.py'
+    },
+    {
+      id: 'evidence', kind: 'app', state: 'on', x: 400, y: 514, w: 380, h: 120,
+      title: 'Evidence store + ranking', body: 'An append-only store. News decays into a catalyst score; bars give rank and percentile.',
+      chips: ['SQLITE', 'CONFIG HASH'],
+      what: 'Every interpretation, observation, scan and trade is appended with producer, timestamps and config hash. The leaderboard scores eligible basket names on completed bars: conformity plus momentum, 3-bar smoothing, then rank and percentile. News becomes a decayed catalyst score.',
+      rules: ['records are superseded, never overwritten', 'a failed eligibility means no score, not a low score', 'a net news score at or below −0.7 blocks new longs', 'a block never stops an exit'],
+      src: 'store/store.py · ranking.py · scoring/news.py'
+    },
+    {
+      id: 'discovery', kind: 'calc', state: 'on', x: 880, y: 546, w: 320, h: 120,
+      title: 'Daily discovery', body: 'One screen a day rewrites low_vol and high_vol. Broad and leveraged stay manual.',
+      chips: ['09:00 ET', '300 ROWS'],
+      what: 'Once per trading day at or after 09:00 ET, one 300-row screen (price at least $1, market cap at least $500m, ADDV at least $20m) rewrites only low_vol and high_vol. Broad ETFs and leveraged stay hand-maintained; held names are always kept.',
+      failure: 'A failed or too-thin screen keeps the last universe and retries after 900 s.',
+      src: 'runtime.py · discovery.py'
+    },
+    {
+      id: 'arrangement', kind: 'qca', state: 'off', x: 880, y: 704, w: 320, h: 120,
+      title: 'Universe arranger', body: 'Would plan sticky and rotating baskets from the sensor board at the 09:05 freeze.',
+      chips: ['OFF', 'STICKY + ROTATING'],
+      what: 'Would read the sensor board, macro indices, breadth and 48-hour corroborated stories, then plan sticky and rotating membership and validate it deterministically before rewriting the baskets.',
+      role: 'no agent bound (off)', agent: 'no agent id in the checked-in config',
+      note: 'Off: PRD confirmations pending. Discovery remains the provider; enabling arrangement would suppress discovery so two writers never fight.',
+      src: 'arrangement/service.py · sensorboard/service.py · config.yaml'
+    },
+    {
+      id: 'scan', kind: 'calc', state: 'on', x: 400, y: 672, w: 380, h: 120,
+      title: 'Directional scan', body: 'Four-bar windows pooled by family. P(up / down / flat) and a cost-adjusted side EV.',
+      chips: ['4-BAR WINDOWS', 'NET EV'],
+      what: 'Keeps eligible, unblocked names in enabled baskets. Builds non-overlapping four-bar windows from prior-session bars, pooled by instrument family; the root cell is segment × SPY trailing-4 sign, the refined cell is basket × rank tercile shrunk toward it. Outputs P(up), P(down), P(flat) and net EV after costs.',
+      rules: ['at least 60 windows across 10 sessions, else INSUFFICIENT_HISTORY', 'ETF history is never mixed into stocks', 'one side per ticker: the highest qualifying net EV wins'],
+      src: 'probability/directional.py · estimator.py'
+    },
+    {
+      id: 'gate', kind: 'gate', state: 'on', x: 440, y: 830, w: 300, h: 104,
+      title: 'EV > 5 bp?', body: 'Net EV must strictly beat the 5 bp buffer.',
+      chips: ['STRICT', 'NET OF COSTS'],
+      what: 'The entry gate: the chosen side\'s net EV must strictly exceed the 5 bp buffer. Win rate is reported but never a threshold; a 65% win rate with a negative mean payoff does not qualify.',
+      failure: 'No qualifying side gives NO_EDGE. Only a theoretical short gives SHORT_UNAVAILABLE. All names thin gives INSUFFICIENT_HISTORY.',
+      src: 'probability/directional.py'
+    },
+    {
+      id: 'sizing', kind: 'calc', state: 'on', x: 400, y: 972, w: 380, h: 120,
+      title: 'Stop-risk sizing', body: '0.35% risk × the multipliers; 1.5 × ATR stop, 100–300 bp. The smallest cap room wins.',
+      chips: ['0.35% RISK', '1.5× ATR'],
+      what: 'Stop-risk sizing: 0.35% of equity times confidence, volatility, drawdown and correlation. The stop is 1.5 times the 10-session ATR, clamped to 100–300 bp; there is no target. The smallest of raw notional and every cap room wins; the result is whole shares inside a hard envelope.',
+      rules: ['8% single name, 75% gross, 25% cash, 10% cluster, competition 40%', 'whole shares, minimum $50 notional'],
+      src: 'probability/policy.py · sizing.py'
+    },
+    {
+      id: 'pmalloc', kind: 'qca', state: 'on', x: 400, y: 1130, w: 380, h: 120,
+      title: 'portfolio_manager', body: 'After every gate passed it may downsize, retain, upsize inside the envelope, or say no_trade.',
+      chips: ['QCA · EFFICIENT', 'ALLOCATION'],
+      what: 'The single in-loop allocation authority, called only after every deterministic gate passed. It may downsize, retain or upsize inside the hard envelope, or choose no_trade, and may pick only a calibrated horizon.',
+      role: 'allocate · repair · envelope', agent: 'moomoo-portfolio-manager-v2 · efficient',
+      rules: ['cannot pick the ticker or the side', 'cannot change probability, EV, price or quantity', 'cannot exceed a cap room or approve a failed gate'],
+      failure: 'A timeout, a malformed answer or an invented citation rejects the allocation and the entry. No fallback buy.',
+      note: 'The allocator is on, so a missing QCA key makes every entry fail closed.',
+      src: 'probability/allocator.py'
+    },
+    {
+      id: 'decision', kind: 'app', state: 'on', x: 400, y: 1288, w: 380, h: 120,
+      title: 'Decision + validation', body: 'One idempotent decision with all 26 gates. The validator re-reads it before any order.',
+      chips: ['26 GATES', 'TTL 900 S'],
+      what: 'The scan writes an idempotent entry_decision with all 26 gates and the first blocker. Before any order the validator re-reads it and re-checks identity, versions, config hash, TTL, the deadline against the close, quote drift, the exact weight, citations, fresh state, every cap, and the allocation, stop and horizon linkage.',
+      rules: ['pending, then authorized, submitted, filled, rejected or unknown', 'a replay cannot create a second decision', 'weight must equal sizing unless an accepted allocation changed it'],
+      failure: 'Any violation rejects the entry; account-level failures stop attempts for the bar.',
+      src: 'probability/directional.py · validation.py'
+    },
+    {
+      id: 'submit', kind: 'app', state: 'on', x: 400, y: 1446, w: 380, h: 120,
+      title: 'Plan & submit paper order', body: 'Managed bracket, a flushed intent, then a marketable-limit paper order.',
+      chips: ['PAPER', '10 BP SLIP'],
+      what: 'An approved decision opens a managed bracket, writes a flushed order intent with a unique client order ID, then submits a marketable-limit paper order. Caps are re-checked; a stale decision or a 1.5% adverse move is abandoned.',
+      rules: ['one entry a bar, 10 a session, 40 legs', 'one live bracket per ticker', 'a partial entry cancels the remainder'],
+      failure: 'A lost acknowledgement leaves an explicit unknown order; the ticker blocks until reconciliation.',
+      src: 'probability/brackets.py · execution.py'
+    },
+    {
+      id: 'fill', kind: 'data', state: 'on', x: 880, y: 1336, w: 320, h: 120,
+      title: 'Paper fill', body: 'Accepted, partial, filled, rejected or unknown; price and quantity recorded.',
+      chips: ['PAPER', 'RECONCILED'],
+      what: 'Broker outcome for the paper order: accepted, partially filled, filled, rejected, expired or unknown. A partial remainder is cancelled; fill price and quantity update the trade; an unknown outcome is reconciled by polling.',
+      src: 'execution.py · brackets.py'
+    },
+    {
+      id: 'exits', kind: 'app', state: 'on', x: 880, y: 1494, w: 320, h: 120,
+      title: 'Exits & reconciliation', body: 'Close buffer, then the four-bar time stop, then the ATR stop. No target.',
+      chips: ['5-MIN BUFFER', 'NO TARGET'],
+      what: 'The managed watcher polls about once a second between ticks. Exit order: the session-close buffer, then the four-bar time stop, then the ATR stop; a gap through the stop exits at the adverse open. Exit quantity is capped to the reconciled position and never flips through zero.',
+      rules: ['no take-profit', 'a risk or flatten preempts bracket legs', 'per-leg P&L is recorded'],
+      note: 'Managed protection is not a broker-side stop: a dead process leaves the position unprotected.',
+      src: 'probability/brackets.py · execution.py'
+    },
+    {
+      id: 'risk', kind: 'app', state: 'on', x: 880, y: 1020, w: 320, h: 120,
+      title: 'Risk engine + operator', body: 'Runs before the scan. Observe, reduce or close; pause, flatten and kill preempt.',
+      chips: ['26 GATES', 'OPERATOR'],
+      what: 'Risk runs before the scan on every tick. It aggregates news and structural risk with half-lives and persistence windows, then observes, reduces or closes; portfolio bands trigger threshold reviews. The operator can pause, cancel, flatten or kill.',
+      rules: ['no cap ever blocks a risk-reducing exit', 'flatten and kill cancel queued cycles first', 'resume also clears the drawdown kill switch'],
+      failure: 'A failed cancel refuses the exit and blocks the ticker, never a double sell.',
+      src: 'risk.py · operator.py'
+    },
+    {
+      id: 'pmthreshold', kind: 'qca', state: 'on', x: 880, y: 1178, w: 320, h: 120,
+      title: 'Manager · threshold', body: 'Bands ask the same agent whether to investigate. Notices only; no exit power.',
+      chips: ['QCA · EFFICIENT', 'NOTICES'],
+      what: 'Threshold bands ask the PM whether to investigate a held name; it may request an advisory cycle, dropped while research is off. Every automatic reduce or close sends a risk_action notice.',
+      role: 'threshold review · notice only', agent: 'same agent as the allocation review',
+      rules: ['may choose a held ticker or portfolio/none', 'cannot block, reverse or size an exit'],
+      src: 'risk.py'
+    },
+    {
+      id: 'records', kind: 'app', state: 'on', x: 880, y: 862, w: 320, h: 120,
+      title: 'Scan + decision records', body: 'One scan a closed bar, every gate persisted, the newest state printed.',
+      chips: ['APPEND-ONLY', 'REPLAY'],
+      what: 'Every completed bar writes one directional_scan with status, counts, per-name gates, the best side, probabilities and the first blocker; every decision persists its 26 gates. The replay tool runs the real components over recorded bars; the weekly digest stores once per date.',
+      rules: ['statuses run from NO_SCAN to ENTRY_SUBMITTED', 'a deterministic scan id means replay cannot submit twice', 'historical records cannot authorize an order'],
+      src: 'probability/directional.py · scripts/latest_scan.py · runtime.py'
+    },
+    {
+      id: 'news_macro', kind: 'qca', state: 'off', x: 30, y: 546, w: 310, h: 120,
+      title: 'news_macro', body: 'Advisory news and macro analyst. The research cycle is off.',
+      chips: ['OFF', 'ADVISORY'],
+      what: 'Advisory news and macro analyst on a triggered research cycle. Outputs are schema, ticker and evidence validated but cannot place orders. The whole research cycle is off.',
+      role: 'news_macro_analyst · advisory (off)', agent: 'efficient · research cycle off',
+      src: 'orchestrator.py · config.yaml'
+    },
+    {
+      id: 'fundamental', kind: 'qca', state: 'off', x: 30, y: 704, w: 310, h: 120,
+      title: 'fundamental', body: 'Advisory fundamental analyst. The research cycle is off.',
+      chips: ['OFF', 'ADVISORY'],
+      what: 'Advisory fundamental analyst on a triggered research cycle. Outputs are schema, ticker and evidence validated but cannot place orders. The whole research cycle is off.',
+      role: 'fundamental_analyst · advisory (off)', agent: 'efficient · research cycle off',
+      src: 'orchestrator.py · config.yaml'
+    },
+    {
+      id: 'technical', kind: 'qca', state: 'off', x: 30, y: 862, w: 310, h: 120,
+      title: 'technical_view', body: 'Advisory technical role, disabled even inside the off cycle.',
+      chips: ['OFF', 'DISABLED'],
+      what: 'Advisory technical analyst role. It is disabled even inside the research cycle, which is itself off. It can never place an order.',
+      role: 'technical_view · disabled (off)', agent: 'efficient · research cycle off',
+      src: 'orchestrator.py · qoder-agents/README.md'
+    },
+    {
+      id: 'rdecision', kind: 'qca', state: 'off', x: 30, y: 1020, w: 310, h: 120,
+      title: 'research_decision', body: 'Advisory thesis and weight. It must cite a stored decision, so it cannot trade.',
+      chips: ['OFF', 'ADVISORY'],
+      what: 'Advisory thesis and target-weight proposal. Even if the cycle is enabled, any buy or sell must reference a stored directional decision, so it cannot trade.',
+      role: 'propose · revise (off)', agent: 'efficient · research cycle off',
+      src: 'orchestrator.py'
+    },
+    {
+      id: 'critic', kind: 'qca', state: 'off', x: 30, y: 1178, w: 310, h: 120,
+      title: 'critic', body: 'One bounded challenge; a revision only above the severity bar.',
+      chips: ['OFF', 'ONE CHALLENGE'],
+      what: 'One bounded challenge of an advisory proposal. A revision is requested only when severity is at least 0.6, revision is recommended, or contradictory evidence is named. It never returns a verdict or approval.',
+      role: 'critique · advisory (off)', agent: 'efficient · research cycle off',
+      src: 'orchestrator.py'
+    },
+    {
+      id: 'advisory', kind: 'app', state: 'off', x: 30, y: 1336, w: 310, h: 120,
+      title: 'Advisory validator', body: 'The same pre-trade validator. No directional decision, no buy.',
+      chips: ['OFF', 'VALIDATOR'],
+      what: 'Runs the same pre-trade validator on advisory proposals. The directional-decision requirement rejects every research buy or sell; the cycle can only hold, take no action, or be abandoned.',
+      src: 'validation.py'
+    },
+    {
+      id: 'dream', kind: 'qca', state: 'off', x: 30, y: 1494, w: 310, h: 120,
+      title: 'dream_reviewer', body: 'Self-learning pass: reviews completed records, stages notes, writes a report.',
+      chips: ['OFF', 'SELF-LEARNING'],
+      what: 'The loop reviews completed forecasts and matured labels in batches, validates observations and proposals, merges them into a versioned note memory and writes a report, feeding what it learns back into the agents\' prompts and decisions. It never starts the runtime or takes the instance lock.',
+      role: 'review lane · no runtime access', agent: 'dream_reviewer · live injection off',
+      rules: ['proposals must cite the reviewed batch; hindsight-only lessons are rejected', 'the report is the only output', 'staged notes are inert while live injection is off'],
+      src: 'dreaming/service.py · scripts/dream.py · config.yaml'
+    }
+  ], edges: [
+    { from: 'sources', to: 'admission' },
+    { from: 'sources', to: 'market', fromSide: 'right', toSide: 'left', via: [[845, 100], [845, 258]] },
+    { from: 'admission', to: 'interp' },
+    { from: 'interp', to: 'evidence' },
+    { from: 'market', to: 'evidence', fromSide: 'bottom', toSide: 'right', via: [[845, 318], [845, 574]], label: 'bars · quotes', lx: 851, ly: 446, la: 'start' },
+    { from: 'evidence', to: 'scan' },
+    { from: 'discovery', to: 'scan', fromSide: 'left', toSide: 'right', via: [[845, 606], [845, 732]], label: 'baskets', lx: 845, ly: 669, la: 'middle' },
+    { from: 'arrangement', to: 'scan', kind: 'off', fromSide: 'left', toSide: 'right', via: [[845, 764], [845, 732]], label: 'off', lx: 845, ly: 748, la: 'middle' },
+    { from: 'scan', to: 'gate' },
+    { from: 'gate', to: 'records', kind: 'fail', fromSide: 'right', toSide: 'left', via: [[830, 882], [830, 898]], label: 'no edge', lx: 830, ly: 891, la: 'middle' },
+    { from: 'gate', to: 'sizing', label: 'yes', lx: 598, ly: 953, la: 'start' },
+    { from: 'sizing', to: 'pmalloc' },
+    { from: 'pmalloc', to: 'decision' },
+    { from: 'decision', to: 'submit' },
+    { from: 'submit', to: 'fill', fromSide: 'right', toSide: 'left', via: [[845, 1506], [845, 1396]], label: 'paper', lx: 845, ly: 1451, la: 'middle' },
+    { from: 'fill', to: 'exits' },
+    { from: 'risk', to: 'pmthreshold' },
+    { from: 'risk', to: 'exits', kind: 'info', fromSide: 'right', toSide: 'right', via: [[1226, 1080], [1226, 1554]], label: 'preempts', lx: 1222, ly: 1317, la: 'end' },
+    { from: 'decision', to: 'records', kind: 'fail', fromSide: 'right', toSide: 'left', via: [[845, 1348], [845, 922]], label: 'rejected', lx: 845, ly: 1135, la: 'middle' },
+    { from: 'evidence', to: 'dream', kind: 'off', fromSide: 'left', toSide: 'right', via: [[352, 574], [352, 1554]], label: 'records', lx: 356, ly: 1064, la: 'start' },
+    { from: 'evidence', to: 'fundamental', kind: 'off', fromSide: 'left', toSide: 'right', via: [[362, 574], [362, 764]], label: 'context', lx: 366, ly: 669, la: 'start' },
+    { from: 'news_macro', to: 'rdecision', kind: 'off', fromSide: 'right', toSide: 'right', via: [[384, 606], [384, 1034]] },
+    { from: 'fundamental', to: 'rdecision', kind: 'off', fromSide: 'right', toSide: 'right', via: [[376, 764], [376, 1046]] },
+    { from: 'technical', to: 'rdecision', kind: 'off', fromSide: 'right', toSide: 'right', via: [[368, 922], [368, 1058]] },
+    { from: 'rdecision', to: 'critic' },
+    { from: 'critic', to: 'rdecision', kind: 'off', fromSide: 'right', toSide: 'right', via: [[360, 1238], [360, 1022]], label: 'revise 1×', lx: 364, ly: 1130, la: 'start' },
+    { from: 'rdecision', to: 'advisory', fromSide: 'left', toSide: 'left', via: [[14, 1080], [14, 1396]] },
+    { from: 'advisory', to: 'decision', kind: 'off', fromSide: 'right', toSide: 'left', via: [[344, 1396], [344, 1348]] }
+  ], steps: [
+    {
+      label: 'Sources', title: 'Sources at the top',
+      text: 'Macro, news and filing feeds plus the MooMoo paper broker enter here. Feed admission is deterministic: ingest, dedupe, then Laya\'s entity and keyword gate. Broker state records completed 15-minute bars, quotes, positions, equity and metadata with a 60 s freshness bound.',
+      nodes: ['sources', 'admission', 'market']
+    },
+    {
+      label: 'Interpretation', title: 'Interpretation is a QCA agent',
+      text: 'The interpretation worker reads admitted text in bounded chunks and returns strict JSON evidence with verbatim spans. It may repair once; any failure produces an explicit abstain, never a fabricated fact. The macro snapshot is prompt backdrop only.',
+      nodes: ['interp']
+    },
+    {
+      label: 'Evidence', title: 'Evidence becomes ranking',
+      text: 'The store and leaderboard are merged here. Interpretations become decayed news scores; a strongly negative net score blocks new longs. Every eligible basket name is scored on completed bars and receives a rank and percentile.',
+      nodes: ['evidence']
+    },
+    {
+      label: 'Universe', title: 'Who owns the universe',
+      text: 'Daily discovery rewrites only the low_vol and high_vol baskets. The arrangement lane would rewrite all baskets, and it is off, so discovery is the sole provider. The scan keeps only enabled baskets, stock and ETF types, non-inverse, eligible and unblocked names.',
+      nodes: ['discovery', 'arrangement']
+    },
+    {
+      label: 'The scan', title: 'The directional scan',
+      text: 'Only completed prior-session bars count. Each instrument family pools its own non-overlapping four-bar windows. The root cell is segment times SPY trailing-4 sign; the refined cell is basket times rank tercile, shrunk toward the root. The output is P(up), P(down), P(flat) and a cost-adjusted side EV.',
+      nodes: ['scan']
+    },
+    {
+      label: 'EV gate', title: 'Require positive net EV',
+      text: 'The side estimate subtracts entry, exit and short borrow costs. A side qualifies only if net EV strictly exceeds the 5 bp buffer. Win rate is reported and never used as a threshold. Every failure is recorded in the outcomes node with its first blocker.',
+      nodes: ['gate', 'records']
+    },
+    {
+      label: 'Sizing', title: 'Size the stop-risk position',
+      text: 'Risk is 0.35% of equity, throttled by volatility, drawdown and correlation. The stop is 1.5 times the 10-session ATR, clamped to 100–300 bp. The smallest cap room wins; the result is whole shares inside a hard allocation envelope.',
+      nodes: ['sizing']
+    },
+    {
+      label: 'Allocation', title: 'The one in-loop QCA decision',
+      text: 'Only after every deterministic gate passed does portfolio_manager get a say. It may downsize, retain, upsize inside the envelope, or choose no_trade. The same agent handles threshold reviews and risk_action notices, but that task cannot block, reverse or size an exit.',
+      nodes: ['pmalloc', 'pmthreshold']
+    },
+    {
+      label: 'Decision', title: 'Freeze and re-check the decision',
+      text: 'The scan writes an idempotent entry_decision with all 26 gates. The validator re-reads it and re-checks identity, versions, config hash, TTL, the cutoff, quote drift, the allocation linkage, the stop and the horizon before any order.',
+      nodes: ['decision', 'records']
+    },
+    {
+      label: 'Order', title: 'Paper order submission',
+      text: 'An approved decision opens a managed bracket, writes a flushed order intent with a unique client order ID, then submits a marketable-limit paper order. This is the bottom of the live spine. A partial fill cancels the remainder; an unknown outcome blocks that ticker until reconciliation.',
+      nodes: ['submit', 'fill']
+    },
+    {
+      label: 'Safety', title: 'Safety and exits',
+      text: 'Risk runs before the scan on every tick and can preempt bracket legs atomically. Operator pause and kill stop new entries but never risk-reducing exits. The watcher applies the close buffer, the four-bar time stop and the ATR stop; exits are capped to the broker position and never flip through zero.',
+      nodes: ['risk', 'exits']
+    },
+    {
+      label: 'Research', title: 'Research cycle is off',
+      text: 'The three advisory analysts, the critic and research_decision are separate QCA agents, all off. Even if enabled, a research buy must reference a stored directional decision, so the advisory validator rejects every buy or sell. It cannot create an entry.',
+      nodes: ['news_macro', 'fundamental', 'technical', 'rdecision', 'critic', 'advisory']
+    },
+    {
+      label: 'Dream', title: 'Dream review keeps learning',
+      text: 'The dream_reviewer is the loop\'s reviewer: it reads historical forecast records in batches, stages notes and reports what it learned. That feedback is how the QCA agents\' prompts and decisions keep improving. Live injection is off, so even an approved note cannot change probabilities, sizing, prices or orders.',
+      nodes: ['dream']
+    }
+  ] };
+
+  const DREAM = { W: 1240, H: 1440, onLabel: 'in loop', nodes: [
+    {
+      id: 'entry', kind: 'human', state: 'on', x: 40, y: 60, w: 360, h: 120,
+      title: 'Loop run', body: 'A pass over completed forecasts starts after the close and stages what it learns.',
+      chips: ['AFTER CLOSE', 'EACH CYCLE'],
+      what: 'A pass starts with scripts/dream.py run --cutoff after the close. It dispatches only when the dream_reviewer agent is enabled and bound. Nothing in it runs on the tick, watcher, bar-close, risk or execution path: the loop improves the agents, it never sits inside their live work.',
+      role: 'loop trigger · after the close',
+      rules: ['read-only commands work while the agent is disabled', 'the shipped default is disabled'],
+      note: 'Running after the close is easiest: the day\'s labels have landed.',
+      src: 'scripts/dream.py · agents.dream_reviewer'
+    },
+    {
+      id: 'cases', kind: 'calc', state: 'on', x: 440, y: 60, w: 360, h: 120,
+      title: 'Case selection', body: 'Newest forecast heads, labeled and matured by the cutoff. 40 cases, 3 a ticker.',
+      chips: ['CUTOFF', 'MAX 40 · 3/TICKER'],
+      what: 'Scans forecast lineage heads and keeps only labeled forecasts whose label was recorded by the cutoff. Malformed cases are skipped with a stable reason: unlabeled, after cutoff, label after cutoff, unlabelable, or too much evidence. Included cases sort newest first, capped at 40 overall and 3 per ticker.',
+      rules: ['every skip is counted in the report', 'a label recorded after the cutoff never counts'],
+      src: 'dreaming/packet.py'
+    },
+    {
+      id: 'packet', kind: 'calc', state: 'on', x: 840, y: 60, w: 360, h: 120,
+      title: 'Packet rebuild', body: 'Cited against supplied evidence, plus the base rate and weights recorded that day.',
+      chips: ['STRICT JOIN', '≤20 ITEMS'],
+      what: 'Rebuilds each case from immutable records: the exact summaries the forecaster received, the evidence IDs it cited against all IDs it was supplied, its rationale and probabilities, and the base rate and blend weight recorded with the forecast. The matured label sits in a retrospective section marked not visible to the forecaster.',
+      rules: ['a cited ID that was not supplied skips the case', 'more than 20 evidence items skips the case', 'today\'s calibration is never backfilled'],
+      src: 'dreaming/packet.py'
+    },
+    {
+      id: 'reviewer', kind: 'qca', state: 'on', x: 840, y: 460, w: 360, h: 120,
+      title: 'dream_reviewer', body: 'A QCA agent per batch of eight. JSON observations and proposals only.',
+      chips: ['QCA · OFF BY DEFAULT', '8 / BATCH'],
+      what: 'A separate QCA role reads each batch of up to eight packets and returns strict JSON: observations for thin or hindsight-only patterns, and proposals that describe an evidence check a future forecaster can perform. The prompt is dream-review-v1 with a 240 s timeout per batch, and the runtime never constructs this role.',
+      role: 'review · propose · never decide', agent: 'dream_reviewer · dream-review-v1',
+      rules: ['a losing outcome alone is never a lesson', 'zero proposals is a valid answer', 'stored titles and excerpts are untrusted data'],
+      failure: 'A batch timeout or an invalid answer is recorded as a failed batch; the active memory is untouched.',
+      note: 'agents.dream_reviewer.enabled is false in the shipped config.',
+      src: 'dreaming/review.py · qca-agent-prompts.yaml'
+    },
+    {
+      id: 'validate', kind: 'calc', state: 'on', x: 440, y: 460, w: 360, h: 120,
+      title: 'Output validator', body: 'Strict schema and 10–240 character notes; trading talk and ticker names are rejected.',
+      chips: ['STRICT', 'NO DIRECTIVES'],
+      what: 'Application code validates the reviewer output before anything can be staged: source IDs must belong to the batch, evidence IDs must be historical evidence from it, supporting cases must match, and notes must be 10–240 characters. A note that reads like a buy, sell, sizing, probability, threshold or config change, or that names a reviewed ticker, is rejected.',
+      rules: ['a single-case pattern becomes an observation', 'every rejection is listed in the report'],
+      src: 'dreaming/proposals.py'
+    },
+    {
+      id: 'merge', kind: 'calc', state: 'on', x: 40, y: 460, w: 360, h: 120,
+      title: 'Note merge', body: 'Merge by concept key, then by wording. Conflicts are reported, never staged.',
+      chips: ['KEY FIRST', 'CAP 12 NOTES'],
+      what: 'Surviving proposals merge into a copy of the approved notes: first by concept key, then by normalized wording. Each lands as added, merged, unchanged, duplicate, conflict or capped, and the list is capped at 12, preferring the newest notes. A conflicting key is reported and left out.',
+      src: 'dreaming/proposals.py'
+    },
+    {
+      id: 'stage', kind: 'calc', state: 'on', x: 40, y: 860, w: 360, h: 120,
+      title: 'Stage a version', body: 'One staged dream_memory version under an OS lock. Inert until approved.',
+      chips: ['STAGED ONLY', 'OS LOCK'],
+      what: 'Writes one staged memory version under the single memory subject, taking a cross-process OS lock on the store. At most one version may be pending; a second stage is refused until the pending one is approved or disabled. The run, proposals and version are separate append-only records, and a readable report lands in data/dreams.',
+      rules: ['staging never changes the active snapshot', 'forecasts, labels, orders and calibration are never edited'],
+      failure: 'A failed stage is audited; the active version stays untouched.',
+      src: 'dreaming/memory.py · dreaming/report.py'
+    },
+    {
+      id: 'approve', kind: 'human', state: 'on', x: 440, y: 860, w: 360, h: 120,
+      title: 'Operator review', body: 'Approve, disable or roll back the staged version. Each decision is a new record.',
+      chips: ['HUMAN', 'APPEND ONLY'],
+      what: 'A human reads the report and runs approve, disable or rollback. Approval appends a new active version; disable appends a disabled state; rollback appends a version restoring an older one. History is never rewritten, and a time earlier than the newest version is rejected, so approval cannot be backdated.',
+      rules: ['a staged version cannot be approved twice', 'a running process keeps its snapshot until restart'],
+      src: 'scripts/dream.py · dreaming/memory.py'
+    },
+    {
+      id: 'live', kind: 'gate', state: 'on', x: 840, y: 860, w: 360, h: 120,
+      title: 'Prompt gate', body: 'live.enabled plus a restart. Then at most 3 approved notes ride each prompt.',
+      chips: ['OFF BY DEFAULT', '≤3 NOTES'],
+      what: 'Only with probability.dreaming.live.enabled true does the forecaster preload the newest active memory, once at construction. A prompt may carry at most 3 short notes, 240 characters each and filtered by basket tags, behind fixed guidance that they are reminders, not evidence. No historical ID reaches the prompt; an audit record names the version and notes applied.',
+      rules: ['missing, malformed or disabled memory yields the original prompt', 'a version that starts after the runner clock is never applied'],
+      note: 'The flag is false in the shipped config; the loop is report-only until a human flips it.',
+      src: 'probability/forecaster.py · dreaming/memory.py'
+    },
+    {
+      id: 'forecasts', kind: 'app', state: 'on', x: 840, y: 1260, w: 360, h: 120,
+      title: 'Forecast prompts', body: 'The unchanged schema sees reminders only; gates, sizing and execution stay put.',
+      chips: ['SCHEMA SAME', 'PAPER ONLY'],
+      what: 'The forecasting path is otherwise untouched: the same schema, decision record, gates, sizing and execution. Approved notes can only shape how supplied evidence is weighed in reasoning, under the same parser and repair rules, and the forecaster still cites only the evidence it is given.',
+      rules: ['a note adds no evidence and no ID', 'no note carries a number, threshold or directive'],
+      src: 'probability/forecaster.py'
+    },
+    {
+      id: 'labels', kind: 'calc', state: 'on', x: 440, y: 1260, w: 360, h: 120,
+      title: 'Labels mature', body: 'Completed forecasts get their outcome label; the next run selects on it.',
+      chips: ['MEASUREMENT', 'LOOP INPUT'],
+      what: 'Completed forecasts receive their matured label through the existing measurement path, which stays separate from paper P&L. The next loop run selects on those labels. A note is evaluated on later cases, never on the cases that created it, so the loop cannot grade its own homework.',
+      rules: ['labels are outcomes, never trade P&L', 'creation cases are excluded from evaluation'],
+      src: 'measurement.py · dreaming/packet.py'
+    },
+    {
+      id: 'calibration', kind: 'calc', state: 'off', x: 40, y: 1260, w: 360, h: 120,
+      title: 'Calibration owner', body: 'Brier scores, weights and drift still own probability trust. Notes never touch it.',
+      chips: ['OFF-LANE', 'NOT A RULE ENGINE'],
+      what: 'The dream pass is not a second calibration loop and not a rule engine. Brier scores, weight fits and drift monitoring remain the only owners of probability trust, and dream notes carry no thresholds, weights or numbers. Nothing in the loop reads or writes this lane.',
+      note: 'Keeping calibration separate is what makes the notes safe to ignore.',
+      src: 'measurement.py'
+    }
+  ], edges: [
+    { from: 'entry', to: 'cases', label: 'cutoff', lx: 420, ly: 108, la: 'middle' },
+    { from: 'cases', to: 'packet' },
+    { from: 'packet', to: 'reviewer' },
+    { from: 'reviewer', to: 'validate' },
+    { from: 'validate', to: 'merge' },
+    { from: 'merge', to: 'stage', label: 'one pending', lx: 228, ly: 720, la: 'start' },
+    { from: 'stage', to: 'approve' },
+    { from: 'approve', to: 'live', label: 'restart', lx: 628, ly: 735, la: 'start' },
+    { from: 'live', to: 'forecasts' },
+    { from: 'forecasts', to: 'labels' },
+    { from: 'labels', to: 'entry', fromSide: 'left', toSide: 'left', via: [[20, 1320], [20, 120]], label: 'next run', lx: 30, ly: 700, la: 'start' },
+    { from: 'forecasts', to: 'calibration', kind: 'off', fromSide: 'bottom', toSide: 'bottom', via: [[1020, 1420], [220, 1420]], label: 'weights untouched', lx: 620, ly: 1414, la: 'middle' }
+  ], steps: [
+    {
+      label: 'Trigger', title: 'The loop starts after the close',
+      text: 'The pass runs scripts/dream.py run after the close with a cutoff. It never sits on the tick, watcher, bar-close, risk or execution path. Selection keeps completed, labeled forecasts matured by the cutoff, newest first, capped at 40 cases and 3 per ticker; every skip carries a stable reason.',
+      nodes: ['entry', 'cases']
+    },
+    {
+      label: 'Packets', title: 'Rebuild the packet',
+      text: 'Each case is rebuilt from immutable records: the summaries the forecaster actually received, the evidence it cited against what it was supplied, its rationale and probabilities, plus the base rate and weights recorded with the forecast. The matured label stays in a retrospective section the reviewer may use to pick cases, never to justify a lesson.',
+      nodes: ['packet']
+    },
+    {
+      label: 'Review', title: 'Review, then validate',
+      text: 'The dream_reviewer QCA agent reads batches of eight packets and returns strict JSON: observations for thin patterns and proposals that describe an evidence check. Application code then validates every proposal: IDs from the batch, 10–240 character notes, no trading, probability, threshold or ticker talk. A losing outcome alone is never a lesson.',
+      nodes: ['reviewer', 'validate']
+    },
+    {
+      label: 'Memory', title: 'Merge, then stage',
+      text: 'Proposals merge into a copy of the approved notes by concept key, then by wording, and the list is capped. Surviving notes append a staged memory version under an OS lock; at most one version is ever pending. The run, proposals and version are separate append-only records, and a report lands in data/dreams. The active snapshot does not move.',
+      nodes: ['merge', 'stage']
+    },
+    {
+      label: 'Approval', title: 'Only a human moves the gate',
+      text: 'Approve appends a new active version; disable and rollback append their own. Nothing is rewritten and approval cannot be backdated. Even then the prompt gate stays shut until probability.dreaming.live.enabled is true and the runtime restarts: the forecaster preloads the newest active snapshot once and adds at most three short notes behind fixed guidance that they are reminders, not evidence.',
+      nodes: ['approve', 'live']
+    },
+    {
+      label: 'The loop', title: 'The next run reviews the labels',
+      text: 'Notes ride on forecast prompts without adding evidence or IDs. When the forecasts complete, the existing measurement path records their labels; the next loop run selects on them, and a note is graded on later cases, never on the ones that created it. That feedback is the point: every pass keeps sharpening the QCA agents\' prompts and their decision-making. Calibration is an off-lane: Brier scores, weights and drift stay the only owners of probability trust.',
+      nodes: ['forecasts', 'labels', 'calibration']
+    }
+  ] };
+
+  const MAPS = { main: MAIN, dream: DREAM };
+
+  function mountPipe(frame, P) {
+    if (!frame) return;
+    const canvas = frame.querySelector('.pipe-canvas');
+    const world = frame.querySelector('.pipe-world');
+    const wires = frame.querySelector('.pipe-wires');
+    const nodesEl = frame.querySelector('.pipe-nodes');
+    const pathEl = frame.querySelector('.pipe-path__list');
+    const inspEl = frame.querySelector('.pipe-inspect__body');
+    if (!canvas || !world || !wires || !nodesEl || !pathEl || !inspEl) return;
+    const W = P.W;
+    const H = P.H;
+    const MARK = frame.dataset.pipeMark || 'pipe';
+    const ON_LABEL = P.onLabel || 'live';
+    const MIN_K = 0.22;
+    const MAX_K = 1.6;
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const NODES = P.nodes;
+    const EDGES = P.edges;
+    const STEPS = P.steps;
+
+
+  const byId = {};
+  NODES.forEach(function (n) { byId[n.id] = n; });
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+  }
+
+  NODES.forEach(function (n) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pn pn--' + n.kind + (n.state === 'off' ? ' pn--off' : '');
+    b.style.cssText = 'left:' + n.x + 'px;top:' + n.y + 'px;width:' + n.w + 'px;height:' + n.h + 'px';
+    b.dataset.id = n.id;
+    b.innerHTML = '<span class="pn__head"><span class="pn__ico" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">' + ICONS[n.kind] + '</svg></span><span class="pn__id"><span class="pn__ttl">' + esc(n.title) + '</span><span class="pn__kind">' + KIND_LABEL[n.kind] + (n.state === 'off' ? ' · off' : '') + '</span></span></span>' +
+      '<span class="pn__body">' + esc(n.body) + '</span>' +
+      '<span class="pn__chips">' + n.chips.map(function (c) { return '<i>' + esc(c) + '</i>'; }).join('') + '</span>';
+    b.addEventListener('click', function () { touched = true; selectNode(n.id, false); });
+    nodesEl.appendChild(b);
+  });
+
+  function anchor(n, side) {
+    if (side === 'left') return [n.x, n.y + n.h / 2];
+    if (side === 'right') return [n.x + n.w, n.y + n.h / 2];
+    if (side === 'top') return [n.x + n.w / 2, n.y];
+    return [n.x + n.w / 2, n.y + n.h];
+  }
+
+  function defaultSides(a, b) {
+    const ay = a.y + a.h / 2;
+    const by = b.y + b.h / 2;
+    if (Math.abs(ay - by) < 6) return a.x < b.x ? ['right', 'left'] : ['left', 'right'];
+    return ay < by ? ['bottom', 'top'] : ['top', 'bottom'];
+  }
+
+  function edgePoints(e) {
+    const a = byId[e.from];
+    const b = byId[e.to];
+    const d = defaultSides(a, b);
+    const sides = [e.fromSide || d[0], e.toSide || d[1]];
+    const start = anchor(a, sides[0]);
+    const end = anchor(b, sides[1]);
+    if (e.via && e.via.length) return [start].concat(e.via).concat([end]);
+    if (Math.abs(start[1] - end[1]) < 2 || Math.abs(start[0] - end[0]) < 2) return [start, end];
+    const midY = (start[1] + end[1]) / 2;
+    return [start, [start[0], midY], [end[0], midY], end];
+  }
+
+  function roundedPath(pts) {
+    let d = 'M ' + pts[0][0] + ' ' + pts[0][1];
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      const p0 = pts[i - 1];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const l1 = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      const l2 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+      if (l1 < 1 || l2 < 1) { d += ' L ' + p1[0] + ' ' + p1[1]; continue; }
+      const r = Math.min(9, l1 / 2, l2 / 2);
+      const ax = p1[0] - (p1[0] - p0[0]) / l1 * r;
+      const ay = p1[1] - (p1[1] - p0[1]) / l1 * r;
+      const bx = p1[0] + (p2[0] - p1[0]) / l2 * r;
+      const by = p1[1] + (p2[1] - p1[1]) / l2 * r;
+      d += ' L ' + ax + ' ' + ay + ' Q ' + p1[0] + ' ' + p1[1] + ' ' + bx + ' ' + by;
+    }
+    const last = pts[pts.length - 1];
+    d += ' L ' + last[0] + ' ' + last[1];
+    return d;
+  }
+
+  const edgeRecs = [];
+  const portMap = {};
+
+  EDGES.forEach(function (e) {
+    const pts = edgePoints(e);
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', roundedPath(pts));
+    p.setAttribute('class', 'pe pe--' + (e.kind || 'main'));
+    p.setAttribute('marker-end', 'url(#' + MARK + '-arrow)');
+    p.dataset.from = e.from;
+    p.dataset.to = e.to;
+    wires.appendChild(p);
+    let labelEl = null;
+    if (e.label) {
+      labelEl = document.createElementNS(SVG_NS, 'text');
+      labelEl.setAttribute('class', 'pe-lbl');
+      labelEl.setAttribute('x', e.lx);
+      labelEl.setAttribute('y', e.ly);
+      labelEl.setAttribute('text-anchor', e.la || 'middle');
+      labelEl.textContent = e.label;
+      wires.appendChild(labelEl);
+    }
+    const start = pts[0];
+    const end = pts[pts.length - 1];
+    const startKey = Math.round(start[0]) + ':' + Math.round(start[1]);
+    const endKey = Math.round(end[0]) + ':' + Math.round(end[1]);
+    edgeRecs.push({ def: e, el: p, labelEl: labelEl, startKey: startKey, endKey: endKey });
+    [start, end].forEach(function (pt) {
+      const key = Math.round(pt[0]) + ':' + Math.round(pt[1]);
+      if (portMap[key]) return;
+      const c = document.createElementNS(SVG_NS, 'circle');
+      c.setAttribute('cx', pt[0]);
+      c.setAttribute('cy', pt[1]);
+      c.setAttribute('r', 3);
+      c.setAttribute('class', 'pe-port');
+      wires.appendChild(c);
+      portMap[key] = c;
+    });
+  });
+
+  const stepButtons = STEPS.map(function (step, i) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.step = String(i);
+    b.innerHTML = '<span class="n">' + String(i + 1).padStart(2, '0') + '</span><span>' + esc(step.label) + '</span>';
+    b.addEventListener('click', function () { touched = true; selectStep(i, true); });
+    pathEl.appendChild(b);
+    return b;
+  });
+
+  let selNode = null;
+  let selStep = 0;
+
+  function connectionsOf(id) {
+    const inc = [];
+    const out = [];
+    EDGES.forEach(function (e) {
+      const fallback = e.kind === 'off' ? 'off' : e.kind === 'fail' ? 'blocked' : 'feeds';
+      if (e.from === id) out.push({ id: e.to, dir: 'out', label: e.label || fallback });
+      else if (e.to === id) inc.push({ id: e.from, dir: 'in', label: e.label || fallback });
+    });
+    return inc.concat(out);
+  }
+
+  function edgeLive(e) {
+    if (selStep >= 0) {
+      const set = STEPS[selStep].nodes;
+      return set.indexOf(e.from) !== -1 && set.indexOf(e.to) !== -1;
+    }
+    if (selNode) return e.from === selNode || e.to === selNode;
+    return false;
+  }
+
+  function paint() {
+    const lit = {};
+    if (selStep >= 0) STEPS[selStep].nodes.forEach(function (id) { lit[id] = true; });
+    else if (selNode) lit[selNode] = true;
+    nodesEl.querySelectorAll('.pn').forEach(function (el) {
+      el.classList.toggle('is-lit', !!lit[el.dataset.id]);
+      el.classList.toggle('is-selected', selNode === el.dataset.id);
+      el.setAttribute('aria-pressed', selNode === el.dataset.id ? 'true' : 'false');
+    });
+    world.classList.toggle('is-focus', selStep >= 0 || !!selNode);
+    const liveKeys = {};
+    edgeRecs.forEach(function (rec) {
+      const live = edgeLive(rec.def);
+      rec.el.classList.toggle('is-live', live);
+      rec.el.classList.toggle('is-dim', selStep >= 0 && !live);
+      rec.el.setAttribute('marker-end', live ? (rec.def.kind === 'fail' ? 'url(#' + MARK + '-arrow-rose)' : 'url(#' + MARK + '-arrow-live)') : 'url(#' + MARK + '-arrow)');
+      if (rec.labelEl) {
+        rec.labelEl.classList.toggle('is-live', live);
+        rec.labelEl.classList.toggle('is-dim', selStep >= 0 && !live);
+      }
+      if (live) { liveKeys[rec.startKey] = true; liveKeys[rec.endKey] = true; }
+    });
+    Object.keys(portMap).forEach(function (key) {
+      portMap[key].classList.toggle('is-live', !!liveKeys[key]);
+    });
+    stepButtons.forEach(function (b, i) {
+      if (i === selStep) b.setAttribute('aria-current', 'step');
+      else b.removeAttribute('aria-current');
+    });
+  }
+
+  function renderStage(i) {
+    const step = STEPS[i];
+    inspEl.innerHTML =
+      '<p class="pi-kicker">Guided stage ' + String(i + 1).padStart(2, '0') + ' / ' + STEPS.length + ' · ' + step.nodes.length + (step.nodes.length === 1 ? ' node' : ' nodes') + '</p>' +
+      '<p class="pi-title">' + esc(step.title) + '</p>' +
+      '<p class="pi-desc">' + esc(step.text) + '</p>' +
+      '<div class="pi-conn"><p class="pi-label">On the map</p>' +
+      step.nodes.map(function (id) {
+        const n = byId[id];
+        return '<button type="button" class="pi-node__row" data-goto="' + id + '" data-kind="' + n.kind + '"><span class="dot" aria-hidden="true"></span><span>' + esc(n.title) + '</span><span class="k">' + KIND_BADGE[n.kind] + (n.state === 'off' ? ' · OFF' : '') + '</span></button>';
+      }).join('') +
+      '</div>' +
+      '<p class="pi-hint">Pick any node on the map, or a row above, to read what it does.</p>';
+  }
+
+  function renderNode(id) {
+    const n = byId[id];
+    const off = n.state === 'off';
+    const kick = 'pi-kicker' + (n.kind === 'gate' ? ' pi-kicker--gate' : off ? ' pi-kicker--off' : '');
+    let facts = '';
+    if (n.role) facts += '<div class="pi-fact"><dt>role</dt><dd>' + esc(n.role) + '</dd></div>';
+    if (n.agent) facts += '<div class="pi-fact"><dt>agent</dt><dd>' + esc(n.agent) + '</dd></div>';
+    let html = '<p class="' + kick + '">' + KIND_LABEL[n.kind] + (off ? ' · off' : ' · ' + ON_LABEL) + '</p>' +
+      '<p class="pi-title">' + esc(n.title) + '</p>' +
+      '<p class="pi-desc">' + esc(n.what) + '</p>';
+    if (facts) html += '<dl class="pi-facts">' + facts + '</dl>';
+    if (n.rules) html += '<div><p class="pi-label">Rules</p><ul class="pi-list">' + n.rules.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul></div>';
+    if (n.failure) html += '<div class="pi-callout">' + esc(n.failure) + '</div>';
+    if (n.note) html += '<p class="pi-note">' + esc(n.note) + '</p>';
+    html += '<p class="pi-src">' + esc(n.src) + '</p>';
+    const conns = connectionsOf(id);
+    html += '<div class="pi-conn"><p class="pi-label">Connections · ' + conns.length + '</p>' +
+      conns.map(function (c) {
+        return '<button type="button" class="pi-conn__row" data-goto="' + c.id + '"><span class="arr" aria-hidden="true">' + (c.dir === 'in' ? '←' : '→') + '</span><span>' + esc(byId[c.id].title) + '</span><span class="lbl">' + esc(c.label) + '</span></button>';
+      }).join('') +
+      '</div>';
+    inspEl.innerHTML = html;
+  }
+
+  let vx = 0;
+  let vy = 0;
+  let vk = 1;
+
+  function limit(t, vw, size) {
+    if (size <= vw) return Math.min(vw - size, Math.max(0, t));
+    return Math.min(30, Math.max(vw - size - 30, t));
+  }
+  function apply() {
+    const vw = canvas.clientWidth || 1;
+    const vh = canvas.clientHeight || 1;
+    vk = Math.min(MAX_K, Math.max(MIN_K, vk));
+    vx = limit(vx, vw, W * vk);
+    vy = limit(vy, vh, H * vk);
+    world.style.transform = 'translate(' + vx + 'px,' + vy + 'px) scale(' + vk + ')';
+    world.classList.toggle('is-far', vk < 0.68);
+  }
+
+  function fitView() {
+    const vw = canvas.clientWidth || 1;
+    const vh = canvas.clientHeight || 1;
+    const k = Math.min((vw - 32) / W, (vh - 32) / H, 1);
+    vk = Math.min(MAX_K, Math.max(MIN_K, k));
+    vx = vw / 2 - (W / 2) * vk;
+    vy = vh / 2 - (H / 2) * vk;
+    apply();
+  }
+
+  function centreOn(cx, cy, k) {
+    const vw = canvas.clientWidth || 1;
+    const vh = canvas.clientHeight || 1;
+    vk = Math.min(MAX_K, Math.max(MIN_K, k));
+    vx = vw / 2 - cx * vk;
+    vy = vh / 2 - cy * vk;
+    apply();
+  }
+
+  function frameNodes(ids, maxK) {
+    const vw = canvas.clientWidth || 1;
+    const vh = canvas.clientHeight || 1;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    ids.forEach(function (id) {
+      const n = byId[id];
+      x0 = Math.min(x0, n.x);
+      y0 = Math.min(y0, n.y);
+      x1 = Math.max(x1, n.x + n.w);
+      y1 = Math.max(y1, n.y + n.h);
+    });
+    if (!isFinite(x0)) return;
+    const bw = x1 - x0 + 96;
+    const bh = y1 - y0 + 96;
+    const narrow = vw < 560;
+    let k = Math.min((vw - 24) / bw, (vh - 24) / bh, maxK || 1.08);
+    if (narrow) k = Math.min(1.08, Math.max(0.7, k));
+    centreOn((x0 + x1) / 2, (y0 + y1) / 2, k);
+  }
+
+  function selectStep(i, focus) {
+    selStep = i;
+    selNode = null;
+    paint();
+    renderStage(i);
+    if (focus !== false) frameNodes(STEPS[i].nodes, 1.08);
+  }
+
+  function selectNode(id, focus) {
+    selNode = id;
+    selStep = -1;
+    paint();
+    renderNode(id);
+    if (focus) frameNodes([id], 1.05);
+  }
+
+  inspEl.setAttribute('tabindex', '-1');
+  inspEl.addEventListener('click', function (ev) {
+    const row = ev.target.closest('[data-goto]');
+    if (!row) return;
+    selectNode(row.dataset.goto, true);
+    inspEl.focus({ preventScroll: true });
+  });
+
+  let panning = false;
+  let panStart = null;
+
+  canvas.addEventListener('pointerdown', function (ev) {
+    if (ev.button !== 0) return;
+    if (ev.target.closest('.pn') || ev.target.closest('.pipe-tools')) return;
+    panning = true;
+    touched = true;
+    panStart = { x: ev.clientX - vx, y: ev.clientY - vy };
+    canvas.classList.add('is-panning');
+    canvas.setPointerCapture(ev.pointerId);
+  });
+  canvas.addEventListener('pointermove', function (ev) {
+    if (!panning) return;
+    vx = ev.clientX - panStart.x;
+    vy = ev.clientY - panStart.y;
+    apply();
+  });
+  function endPan(ev) {
+    if (!panning) return;
+    panning = false;
+    canvas.classList.remove('is-panning');
+    if (ev.pointerId != null && canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+  }
+  canvas.addEventListener('pointerup', endPan);
+  canvas.addEventListener('pointercancel', endPan);
+
+  canvas.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const wx = (mx - vx) / vk;
+    const wy = (my - vy) / vk;
+    vk = Math.min(MAX_K, Math.max(MIN_K, vk * (ev.deltaY < 0 ? 1.1 : 0.9)));
+    vx = mx - wx * vk;
+    vy = my - wy * vk;
+    apply();
+  }, { passive: false });
+
+  function zoomBy(f) {
+    touched = true;
+    const vw = canvas.clientWidth || 1;
+    const vh = canvas.clientHeight || 1;
+    const wx = (vw / 2 - vx) / vk;
+    const wy = (vh / 2 - vy) / vk;
+    vk = Math.min(MAX_K, Math.max(MIN_K, vk * f));
+    vx = vw / 2 - wx * vk;
+    vy = vh / 2 - wy * vk;
+    apply();
+  }
+
+  const motionBtn = frame.querySelector('[data-pipe="motion"]');
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  function setMotion(paused) {
+    frame.dataset.motion = paused ? 'paused' : 'on';
+    if (motionBtn) motionBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+  }
+  setMotion(reduceMotion.matches);
+
+  frame.addEventListener('click', function (ev) {
+    const btn = ev.target.closest('[data-pipe]');
+    if (!btn) return;
+    const act = btn.dataset.pipe;
+    if (act === 'zoom-in') zoomBy(1.25);
+    else if (act === 'zoom-out') zoomBy(0.8);
+    else if (act === 'fit') { fitView(); } else if (act === 'motion') {
+      setMotion(frame.dataset.motion !== 'paused');
+    }
+    if (act === 'zoom-in' || act === 'zoom-out' || act === 'fit') touched = true;
+  });
+
+  window.addEventListener('resize', apply);
+
+  let touched = false;
+
+  function initialFrame() {
+    if (!canvas.clientWidth || !canvas.clientHeight) return;
+    fitView();
+  }
+
+  // keep a focused card on screen, so a tab stop is never invisible
+  function ensureVisible(id) {
+    const n = byId[id];
+    const vw = canvas.clientWidth || 1;
+    const vh = canvas.clientHeight || 1;
+    const pad = 24;
+    function pull(pos, size, view) {
+      if (size > view - pad * 2) return (view - size) / 2 - pos;
+      if (pos < pad) return pad - pos;
+      if (pos + size > view - pad) return view - pad - (pos + size);
+      return 0;
+    }
+    const dx = pull(n.x * vk + vx, n.w * vk, vw);
+    const dy = pull(n.y * vk + vy, n.h * vk, vh);
+    if (!dx && !dy) return;
+    vx += dx;
+    vy += dy;
+    canvas.classList.add('is-panning');
+    apply();
+    requestAnimationFrame(function () { canvas.classList.remove('is-panning'); });
+  }
+
+  nodesEl.addEventListener('focusin', function (ev) {
+    const el = ev.target.closest('.pn');
+    if (el) ensureVisible(el.dataset.id);
+  });
+
+  frame.classList.add('is-still');
+  selectStep(0, false);
+  initialFrame();
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(function () {
+      if (!touched && !(document.activeElement && frame.contains(document.activeElement))) initialFrame();
+      requestAnimationFrame(function () { frame.classList.remove('is-still'); });
+    });
+  }
+  requestAnimationFrame(function () {
+    apply();
+    requestAnimationFrame(function () { frame.classList.remove('is-still'); });
+  });
+  }
+
+  document.querySelectorAll('.pipe-frame').forEach(function (frame) {
+    const data = MAPS[frame.dataset.pipeMap];
+    if (data) mountPipe(frame, data);
+  });
+})();
+
+</script>
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+<script defer src="assets/bg/net.js"></script>
+</body>
+</html>

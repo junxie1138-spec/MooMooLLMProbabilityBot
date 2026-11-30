@@ -44,10 +44,13 @@ before treating a design-document requirement as an operational guarantee.
    `size_action` rejects the entry and records why; there is no fallback buy.
    The retired `portfolio_allocator` role must remain disabled; running both
    would create competing allocation authorities. The review handles long and
-   short candidates alike; the shipped config keeps shorts disabled, so only
-   longs are dispatched. A short candidate is reviewed only when shorts are
-   enabled with a positive borrow rate and verified capability, and its short
-   proceeds are never treated as free cash. The estimator's horizon constant is
+   short candidates alike. The shipped config has armed shorts since
+   2026-11-27 (`shorts_enabled`, an operator-attested
+   `short_capability_verified`, and a 5 bp/day borrow assumption), so a
+   qualifying short is dispatched; if any of the three facts is later cleared,
+   the short is rejected before dispatch. No runtime borrow probe is placed, no
+   short entry has filled, and short proceeds are never treated as free cash.
+   The estimator's horizon constant is
    authoritative; a mismatched
    `probability.directional.horizon_bars` fails closed instead of mixing a
    four-bar probability with a different exit horizon.
@@ -168,7 +171,7 @@ attempts, and the latest decision and trade state.
 | `NO_SCAN` | No completed bar yet, or no scan record |
 | `INSUFFICIENT_HISTORY` | Fewer than 60 prior-session windows across 10 sessions |
 | `NO_EDGE` | Scored, but no side's net EV exceeded the 5 bp buffer |
-| `SHORT_UNAVAILABLE` | Best theoretical side was short; shorts are disabled, longs were still evaluated |
+| `SHORT_UNAVAILABLE` | Best theoretical side was short but a short fact is unset (feature switch, capability, or borrow rate); longs were still evaluated |
 | `RISK_BLOCK` | An account/name gate (pause, cutoff, caps, drawdown, stale state) blocked entry |
 | `ALLOCATION_NO_TRADE` | The portfolio manager reviewed a gate-passing candidate and chose no trade |
 | `ALLOCATION_REJECTED` | The portfolio manager timed out, errored, or returned invalid output; the candidate was not submitted |
@@ -238,7 +241,7 @@ until a trade appears:
 | `ev_buffer` failed | `EV_net_bp` did not strictly exceed 5 bp, or gross did not cover costs; a high win rate with negative mean payoff does not qualify |
 | `entry_caps` / `order_budget` failed | Per-bar, per-session, open-bracket, leg-intent, competition, or order-count limits |
 | `unknown_orders` failed | Unresolved order state; inspect intents and reconcile before retrying |
-| `SHORT_UNAVAILABLE` | Shorts are disabled by design; a blocked short never suppresses a valid long |
+| `SHORT_UNAVAILABLE` | A short fact is unset (switch, capability, or borrow rate); a blocked short never suppresses a valid long |
 | `EXECUTION_REJECTED` | Final validator mismatch: identity, TTL, price drift, sizing, account, side, or broker rejection; inspect `entry_decision` |
 | Fallback cell | Refined basket/rank cell was empty or thin; root/segment fallback is labelled in the scan |
 

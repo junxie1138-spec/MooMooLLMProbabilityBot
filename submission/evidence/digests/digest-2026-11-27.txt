@@ -1,0 +1,23 @@
+Weekly digest — 2026-11-27 (generated 2026-11-27T13:00:00-05:00)
+Decisions: 2 over 1 trading days; sample_size_met=False, thesis_supported=False
+By lane: {'unknown': 2}
+By outcome: {'filled': 2}
+Avg token cost/decision: 0
+Exposure: {'days': 1, 'time_in_cash': 1.0, 'avg_position_count': 0.0, 'avg_gross_exposure': 0.0, 'avg_holding_period': 0.041666666666666664, 'turnover': 0.15857637885920053}
+vs control: no overlapping days — no comparison
+vs SPY: no overlapping days — no comparison
+Attribution total: 10.79 by lane {'unknown': 10.787875800000648}
+Risk actions (1):
+  NVDA risk: time stop (time_exit)
+  best: NVDA buy +23.72 (bbbd3c230c934b0baf6084f4a27fb070) evidence=[]
+  best: NVDA sell -12.93 (9f205c4123dd43fa9403e57be6947be4) evidence=[]
+  worst: NVDA sell -12.93 (9f205c4123dd43fa9403e57be6947be4) evidence=[]
+  worst: NVDA buy +23.72 (bbbd3c230c934b0baf6084f4a27fb070) evidence=[]
+Probability engine (separate from P&L attribution):
+  forecasts: 12 (buy 1, no-action 11); trades by state {'closed': 1}
+  labels: 8 labelled, 3 unlabelable; outcomes {'target_first': 0, 'stop_first': 0, 'neither': 8}
+  forecast mean realized R: +0.041
+  closed trade mean realized R: +0.091
+  calibration fit-61be9f5e92746ac67d39e5a3: w_model=0.0 (n=2, days=1) brier model/base/blend=1.4600000000000002/0.06703703703703703/0.5242592592592593 ci=None objective=base_rate
+  drift: base
+paper fills optimistic — results are an upper bound on edge; control fee_model=configured, fee_per_trade=0
